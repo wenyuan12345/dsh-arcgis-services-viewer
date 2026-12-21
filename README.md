@@ -1,8 +1,92 @@
 # dsh-arcgis-services-viewer
 
+English | [中文](#中文)
+
+## English
+
+A DeepSeek Harness (DSH) plugin that opens a map workbench in the right sidebar, browses Portal / ArcGIS services, lets the Agent visualize map data on request, and supports quick map export.
+
+### Features
+
+- **Right-side map workbench**
+  - Docked as a DSH right-sidebar tab, taking about half the screen without covering the conversation
+  - Each DSH session keeps its own views, layers, basemaps, styles and outputs
+  - The **ArcGIS** button in the session header opens/focuses the panel for that session; map-related Agent tools open it automatically
+- **Multi-view**
+  - View tabs support switching, closing and double-click renaming
+  - Right-click a view tab to refresh, print, rename or delete the view
+  - Remembers each view's 2D extent / 3D viewpoint
+- **Portal and ArcGIS services**
+  - Portal search, login and automatic token refresh
+  - Public services work without signing in; private content prompts login and jumps to the settings page
+  - Supports common ArcGIS services and data sources: MapServer, FeatureServer, SceneServer, Voxel, ImageServer, WMTS, WMS, WFS, GeoJSON, CSV, 3D Tiles and more
+  - Automatically switches to a 3D view when loading 3D services; Voxel creates a local scene with the matching coordinate system
+- **Map visualization**
+  - Describe the colors, labels, classification, filtering, opacity or 3D effects you want in the conversation and let the Agent style the map
+  - Supports 2D maps, 3D global scenes and local scenes
+  - The Agent can query layer fields, sample data and unique values to help design the styling
+- **Basemaps**
+  - Six Tianditu basemaps plus no basemap, with a labels toggle; Portal basemaps are available after signing in
+  - Automatically adjusts when basemap and view coordinate systems differ; global scenes always use Web Mercator
+- **Print / export**
+  - Opened from the view tab right-click menu; provides quick export only (PNG / JPG / image PDF) and downloads once automatically
+  - Uses a white background when there is no basemap; JPG / PDF are always white-backed
+- **Global settings**
+  - Location: **Settings → ArcGIS Services Viewer**
+  - Manage Portals (add, edit, set current, sign in/out, delete, refresh status)
+  - Configure the default basemap for new views, labels visibility and Tianditu Token
+
+### Install in DeepSeek Harness
+
+Install from npm (recommended):
+
+```bash
+dsh plugin --profile web add dsh-arcgis-services-viewer@0.17.5
+dsh web
+```
+
+Or install from a local tarball:
+
+```bash
+npm pack
+dsh plugin --profile web add ./dsh-arcgis-services-viewer-<version>.tgz
+dsh web
+```
+
+- Restart any running `dsh web` process after installing or upgrading
+- Compatible with DeepSeek Harness `0.3.0-rc.2` (web profile), Node.js >= 22.5
+- Source and issues: <https://github.com/wenyuan12345/dsh-arcgis-services-viewer>
+
+> If the first install reports `ERR_PNPM_IGNORED_BUILDS` (or `Ignored build scripts`), add the following to the profile's `pnpm-workspace.yaml` and install again (it only ignores an optional statistics script and does not affect functionality):
+>
+> ```yaml
+> allowBuilds:
+>   '@vaadin/vaadin-usage-statistics': false
+> ```
+
+### Usage
+
+1. Open any Harness session and click the **ArcGIS** button in the session header to open the ArcGIS panel on the right.
+2. To access private Portal content, go to **Settings → ArcGIS Services Viewer** and add/sign in to a Portal; public services can be used directly.
+3. Ask the Agent in the conversation to add a service, style the map or export an image, for example: "Load the service named ... from the Portal", "Color by province and show name labels", or "Export the current view as PNG".
+4. Right-click a view tab to refresh, rename, delete or print the current view.
+
+### Current limitations
+
+- The first time a map opens, it may take a few seconds to load map resources; later opens are faster
+- Attribute queries only support ArcGIS MapServer / FeatureServer layers; some special services are not supported
+- Quick export captures the map view only and does not include custom DOM overlays such as legend cards
+- Intranet services with self-signed certificates or CORS disabled may be blocked by browser security policies
+- Layout printing, print service configuration and Save to Portal are not enabled yet
+- Layer load failures are currently summarized as a single banner in the view
+
+---
+
+## 中文
+
 DeepSeek Harness（DSH）的 ArcGIS 服务查看器插件：在会话右侧打开地图工作台，浏览 Portal / ArcGIS 服务，让 Agent 按你的要求完成地图可视化，并支持快速出图。
 
-## 功能
+### 功能
 
 - **右侧栏地图工作台**
   - 以 DSH 右侧栏标签停靠，地图面板约占半屏，不遮挡对话
@@ -32,7 +116,7 @@ DeepSeek Harness（DSH）的 ArcGIS 服务查看器插件：在会话右侧打�
   - 管理 Portal（添加、编辑、设为当前、登录/退出、删除、刷新状态）
   - 配置新视图默认底图、是否显示标注和天地图 Token
 
-## 安装到 DeepSeek Harness
+### 安装到 DeepSeek Harness
 
 从 npm 安装（推荐）：
 
@@ -60,14 +144,14 @@ dsh web
 >   '@vaadin/vaadin-usage-statistics': false
 > ```
 
-## 如何使用
+### 如何使用
 
 1. 打开任意 Harness 会话，点击会话头部的 **ArcGIS** 按钮，右侧会打开 ArcGIS 面板。
 2. 如需访问私有 Portal 内容，到 **设置 → ArcGIS 服务查看器** 添加并登录 Portal；公开服务可以直接使用。
 3. 在对话中让 Agent 添加服务、可视化样式或打印出图，例如“把 Portal 里的某某服务加载进来”“按省份分色并显示名称标注”“把当前视图导出成 PNG”。
 4. 右键点击视图标签，可以刷新视图、重命名、删除或打印当前视图。
 
-## 当前限制
+### 当前限制
 
 - 首次打开地图时可能需要等待几秒加载地图资源，之后会更快
 - 属性查询仅支持 ArcGIS MapServer / FeatureServer 图层，部分特殊服务不支持
