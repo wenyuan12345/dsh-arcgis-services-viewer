@@ -1,0 +1,7 @@
+{
+  "name": "geoview-workspace",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "description": "GeoView GIS 工作空间（由 Agent 编写用户代码）"
+}

@@ -1,0 +1,6 @@
+{
+  "title": "ArcGIS services viewer",
+  "launcher": "ArcGIS",
+  "enter": "Open ArcGIS services viewer",
+  "exit": "Exit workbench"
+}

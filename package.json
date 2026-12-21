@@ -1,0 +1,79 @@
+{
+  "name": "dsh-arcgis-services-viewer",
+  "version": "0.17.5",
+  "type": "module",
+  "main": "./index.js",
+  "description": "DeepSeek Harness workbench plugin for browsing ArcGIS services, building views, styling layers and printing maps.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/wenyuan12345/dsh-arcgis-services-viewer.git"
+  },
+  "homepage": "https://github.com/wenyuan12345/dsh-arcgis-services-viewer#readme",
+  "bugs": {
+    "url": "https://github.com/wenyuan12345/dsh-arcgis-services-viewer/issues"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "arcgis",
+    "esri",
+    "gis",
+    "map"
+  ],
+  "author": "wenyuan12345",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "shared.js",
+    "client.js",
+    "cordis.patch.yml",
+    "LICENSE",
+    "locale/*.json",
+    "icon.svg",
+    "src",
+    "server",
+    "runtime-template",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-sidebar-right",
+        "@deepseek-ai/dsh-client-ui-tool"
+      ]
+    }
+  },
+  "scripts": {
+    "build": "node scripts/build-client.mjs",
+    "build:client": "node scripts/build-client.mjs",
+    "prepublishOnly": "npm run build && npm test",
+    "smoke:runtime": "node scripts/smoke-runtime.mjs",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "dependencies": {
+    "@arcgis/core": "5.2.9",
+    "vite": "8.4.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org"
+  },
+  "license": "MIT"
+}

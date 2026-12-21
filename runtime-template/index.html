@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>DSH ArcGIS Services Viewer Runtime</title>
+    <link rel="stylesheet" href="/assets/esri/themes/light/main.css" />
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #eceeec;
+        font: 13px/1.5 -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+      }
+      #viewDiv {
+        height: 100%;
+      }
+      .esri-attribution {
+        background: rgba(255, 255, 255, 0.7);
+        font-size: 10px;
+      }
+      .esri-ui-corner .esri-component {
+        box-shadow: 0 2px 8px rgba(16, 24, 40, 0.1);
+        border-radius: 8px;
+        overflow: hidden;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="viewDiv"></div>
+    <script>
+      globalThis.__dshWorkspaceUrl = (relPath) => {
+        const clean = String(relPath || '')
+          .replace(/\\/g, '/')
+          .replace(/^\/+/, '')
+          .replace(/^\.\//, '');
+        if (!clean || clean.includes('..')) return '';
+        return new URL(clean, document.baseURI).href;
+      };
+    </script>
+    <script type="module" src="./runtime/core.js"></script>
+  </body>
+</html>
