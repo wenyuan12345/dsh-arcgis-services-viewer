@@ -2,6 +2,11 @@
 
 All notable changes to `dsh-arcgis-services-viewer` are documented in this file.
 
+## 0.18.1
+
+- Expand the bilingual README with a categorized list of supported ArcGIS, OGC, data-source and Portal item types.
+- Document global settings, including the settings page workflow, `config.json` location, example configuration and field reference.
+
 ## 0.18.0
 
 - Add read-only Portal Web Map / Web Scene support via `arcgis_open_portal_item`.

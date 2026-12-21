@@ -25,7 +25,7 @@ A DeepSeek Harness (DSH) plugin that opens a map workbench in the right sidebar,
 - **Portal and ArcGIS services**
   - Portal search, login and automatic token refresh
   - Public services work without signing in; private content prompts login and jumps to the settings page
-  - Supports common ArcGIS services and data sources: MapServer, FeatureServer, SceneServer, Voxel, ImageServer, WMTS, WMS, WFS, GeoJSON, CSV, 3D Tiles and more
+  - Supports common ArcGIS services, OGC services and data sources; see **Supported services** below for the full list
   - Automatically switches to a 3D view when loading 3D services; Voxel creates a local scene with the matching coordinate system
   - Opens Portal Web Map / Web Scene items as read-only views with their own basemap, layers and viewpoint; read-only views cannot be edited
 - **Map visualization**
@@ -40,8 +40,111 @@ A DeepSeek Harness (DSH) plugin that opens a map workbench in the right sidebar,
   - Uses a white background when there is no basemap; JPG / PDF are always white-backed
 - **Global settings**
   - Location: **Settings → ArcGIS Services Viewer**
-  - Manage Portals (add, edit, set current, sign in/out, delete, refresh status)
-  - Configure the default basemap for new views, labels visibility and Tianditu Token
+  - Manage Portals and configure defaults for new views; see **Global settings** below for details
+
+### Supported services
+
+**ArcGIS services**
+
+- **MapServer** — dynamic map services, feature layers, tiled map services and subtype group layers
+- **FeatureServer** — feature services and hosted feature layers, with attribute queries
+- **SceneServer** — scene services, point clouds, building scenes and integrated mesh / photogrammetry layers
+- **Voxel** — voxel layers; automatically creates and switches to a local scene with a matching coordinate system
+- **ImageServer** — dynamic imagery services and imagery tile services
+- **Oriented Imagery** — oriented imagery layers
+
+**OGC and standard services**
+
+- **WMTS**
+- **WMS**
+- **WFS**
+- **Vector Tile Service**
+- **OGC FeatureServer**
+
+**Data sources**
+
+- **GeoJSON**
+- **CSV**
+- **3D Tiles**
+
+**Portal items**
+
+- **Web Map** — opened as a read-only view, keeping its own basemap, layers and viewpoint
+- **Web Scene** — opened as a read-only view, keeping its own basemap, layers, viewpoint and 3D mode
+- Portal items for the services above, including Map Service, Feature Service, Scene Service, Image Service, WMTS, WMS, WFS, Vector Tile Service, OGC FeatureServer, 3D Tiles, Oriented Imagery, GeoJSON, CSV and Tile Layer
+- Public items work without signing in; private items prompt for login and open the settings page
+
+Notes:
+
+- 3D services switch to a 3D view automatically
+- Attribute queries currently support ArcGIS MapServer / FeatureServer layers only
+- Special services support viewing and basic controls; full client-side styling is not available for every type
+
+### Global settings
+
+Global settings apply to every DSH session in the current host workspace. Each session still keeps its own views, layers, basemaps, styles and outputs.
+
+#### From the settings page (recommended)
+
+Open **Settings → ArcGIS Services Viewer** in DeepSeek Harness to:
+
+- Add, edit, activate, sign in/out, refresh and delete Portals
+- Choose the default basemap for new views
+- Turn basemap labels on/off by default
+- Set your Tianditu Token
+
+Changes made on the settings page take effect without restarting `dsh web`.
+
+#### From config.json (advanced)
+
+The global configuration file is stored at:
+
+```text
+<host workspace>/.dsh-arcgis-services-viewer/config.json
+```
+
+`<host workspace>` is the directory where you start `dsh web`. Restart `dsh web` after editing the file manually.
+
+Example:
+
+```json
+{
+  "portals": [
+    {
+      "id": "portal_xxxxxxxxxx",
+      "name": "My Portal",
+      "url": "https://portal.example.com/portal",
+      "username": "user",
+      "password": "******"
+    }
+  ],
+  "activePortal": "portal_xxxxxxxxxx",
+  "viewer": {
+    "tiandituToken": "",
+    "defaultBasemap": "none",
+    "defaultLabels": true
+  },
+  "print": {
+    "serviceUrl": "",
+    "token": "",
+    "tiandituToken": ""
+  }
+}
+```
+
+| Field | Description |
+| --- | --- |
+| `viewer.defaultBasemap` | Default basemap for new views: `none`, `tianditu-vec-w`, `tianditu-vec`, `tianditu-img-w`, `tianditu-img`, `tianditu-ter-w`, `tianditu-ter` |
+| `viewer.defaultLabels` | Whether basemap labels are shown by default on new views |
+| `viewer.tiandituToken` | Tianditu Token; leave empty to use the built-in default token, or set your own token for production use |
+| `portals[]` | Portal list; recommended to manage from the settings page |
+| `activePortal` | ID of the active Portal |
+| `print.serviceUrl` / `print.token` / `print.tiandituToken` | Reserved for print service configuration; quick export does not require them |
+
+Notes:
+
+- Portal passwords are stored in this local configuration file; do not share or commit it
+- Default basemap and labels only affect views created afterwards; existing views are not overwritten
 
 ### Install in DeepSeek Harness
 
@@ -84,7 +187,7 @@ dsh web
 - Attribute queries only support ArcGIS MapServer / FeatureServer layers; some special services are not supported
 - Quick export captures the map view only and does not include custom DOM overlays such as legend cards
 - Intranet services with self-signed certificates or CORS disabled may be blocked by browser security policies
-- Layout printing, print service configuration and Save to Portal are not enabled yet
+- Layout printing, print service configuration in the UI and Save to Portal are not enabled yet; quick export does not require a print service
 - Portal Web Map / Web Scene are opened read-only; copying to an editable view is not supported yet — create a new view and reload the data if editing is needed
 - Layer load failures are currently summarized as a single banner in the view
 
@@ -107,7 +210,7 @@ DeepSeek Harness（DSH）的 ArcGIS 服务查看器插件：在会话右侧打�
 - **Portal 与 ArcGIS 服务**
   - 支持 Portal 搜索、登录和 Token 自动刷新
   - 未登录时可直接使用公开服务；访问私有内容时会提示登录并跳转到设置页
-  - 支持常见 ArcGIS 服务与数据源：MapServer、FeatureServer、SceneServer、Voxel、ImageServer、WMTS、WMS、WFS、GeoJSON、CSV、3D Tiles 等
+  - 支持常见 ArcGIS 服务、OGC 服务与数据源，完整列表见下方“支持的服务”
   - 加载三维场景服务时自动切换到三维视图；Voxel 自动创建匹配坐标系的局部场景
   - 支持以只读视图打开 Portal Web Map / Web Scene，保留其自带底图、图层和视角；只读视图不能修改图层、底图或样式
 - **地图可视化**
@@ -122,8 +225,111 @@ DeepSeek Harness（DSH）的 ArcGIS 服务查看器插件：在会话右侧打�
   - 无底图时自动使用白色背景；JPG / PDF 始终为白底
 - **全局设置**
   - 位置：**设置 → ArcGIS 服务查看器**
-  - 管理 Portal（添加、编辑、设为当前、登录/退出、删除、刷新状态）
-  - 配置新视图默认底图、是否显示标注和天地图 Token
+  - 管理 Portal，并配置新视图的默认参数；详细说明见下方“全局设置”
+
+### 支持的服务
+
+**ArcGIS 服务**
+
+- **MapServer**：动态地图服务、要素图层、切片地图服务、子类型组图层
+- **FeatureServer**：要素服务 / 托管要素图层，支持属性查询
+- **SceneServer**：场景服务、点云、建筑场景、倾斜摄影 / IntegratedMesh
+- **Voxel**：体素服务，自动创建并切换到匹配坐标系的局部场景
+- **ImageServer**：动态影像服务、影像切片服务
+- **Oriented Imagery**：定向影像图层
+
+**OGC / 标准服务**
+
+- **WMTS**
+- **WMS**
+- **WFS**
+- **Vector Tile Service**
+- **OGC FeatureServer**
+
+**数据源**
+
+- **GeoJSON**
+- **CSV**
+- **3D Tiles**
+
+**Portal 条目**
+
+- **Web Map**：以只读视图打开，保留自带底图、图层和视角
+- **Web Scene**：以只读视图打开，保留自带底图、图层、视角和三维模式
+- Portal 中的 Map Service、Feature Service、Scene Service、Image Service、WMTS、WMS、WFS、Vector Tile Service、OGC FeatureServer、3D Tiles、Oriented Imagery、GeoJSON、CSV、Tile Layer 等条目
+- 公开条目无需登录；私有条目会提示登录并跳转到设置页
+
+说明：
+
+- 加载三维场景服务时会自动切换到三维视图
+- 属性查询目前仅支持 ArcGIS MapServer / FeatureServer 图层
+- 特殊服务支持浏览和基础控制，并非所有类型都支持完整的客户端样式设置
+
+### 全局设置
+
+全局设置作用于当前宿主工作区下的所有 DSH 会话；每个会话仍独立保存自己的视图、图层、底图、样式和输出。
+
+#### 通过设置页修改（推荐）
+
+在 DeepSeek Harness 中打开 **设置 → ArcGIS 服务查看器**，可以：
+
+- 添加、编辑、设为当前、登录/退出、刷新状态和删除 Portal
+- 选择新视图的默认底图
+- 设置新视图是否默认显示底图标注
+- 设置天地图 Token
+
+在设置页中修改后无需重启 `dsh web` 即可生效。
+
+#### 通过 config.json 修改（高级）
+
+全局配置文件位置：
+
+```text
+<宿主工作区>/.dsh-arcgis-services-viewer/config.json
+```
+
+`<宿主工作区>` 是启动 `dsh web` 时所在的目录。手动编辑配置文件后需要重启 `dsh web` 才会生效。
+
+示例：
+
+```json
+{
+  "portals": [
+    {
+      "id": "portal_xxxxxxxxxx",
+      "name": "My Portal",
+      "url": "https://portal.example.com/portal",
+      "username": "user",
+      "password": "******"
+    }
+  ],
+  "activePortal": "portal_xxxxxxxxxx",
+  "viewer": {
+    "tiandituToken": "",
+    "defaultBasemap": "none",
+    "defaultLabels": true
+  },
+  "print": {
+    "serviceUrl": "",
+    "token": "",
+    "tiandituToken": ""
+  }
+}
+```
+
+| 配置项 | 说明 |
+| --- | --- |
+| `viewer.defaultBasemap` | 新视图默认底图：`none`、`tianditu-vec-w`、`tianditu-vec`、`tianditu-img-w`、`tianditu-img`、`tianditu-ter-w`、`tianditu-ter` |
+| `viewer.defaultLabels` | 新视图是否默认显示底图标注 |
+| `viewer.tiandituToken` | 天地图 Token；留空时使用内置默认 Token，正式使用建议填写自己的 Token |
+| `portals[]` | Portal 配置列表；建议通过设置页维护 |
+| `activePortal` | 当前使用的 Portal id |
+| `print.serviceUrl` / `print.token` / `print.tiandituToken` | 打印服务预留配置；当前快速出图不依赖这些参数 |
+
+说明：
+
+- Portal 密码保存在本机配置文件中，请勿公开或提交该文件
+- 默认底图和标注只影响之后新建的视图，不会覆盖已有视图
 
 ### 安装到 DeepSeek Harness
 
@@ -166,6 +372,6 @@ dsh web
 - 属性查询仅支持 ArcGIS MapServer / FeatureServer 图层，部分特殊服务不支持
 - 快速出图只截取地图画面，不包含自定义叠加在页面上的图例卡片等元素
 - 访问内网自签证书或未开启跨域的服务时，可能受浏览器安全策略限制
-- 排版出图、打印服务配置和保存到 Portal 功能暂未启用
+- 排版出图、界面中的打印服务配置和保存到 Portal 功能暂未启用；快速出图不需要打印服务配置
 - Portal Web Map / Web Scene 目前只支持只读查看，暂不支持复制为可编辑视图；需要编辑时请新建视图后重新加载数据
 - 图层加载失败目前会在视图内汇总为一条提示
