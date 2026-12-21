@@ -41,7 +41,7 @@ A DeepSeek Harness (DSH) plugin that opens a map workbench in the right sidebar,
 Install from npm (recommended):
 
 ```bash
-dsh plugin --profile web add dsh-arcgis-services-viewer@0.17.5
+dsh plugin --profile web add dsh-arcgis-services-viewer@latest
 dsh web
 ```
 
@@ -121,7 +121,7 @@ DeepSeek Harness（DSH）的 ArcGIS 服务查看器插件：在会话右侧打�
 从 npm 安装（推荐）：
 
 ```bash
-dsh plugin --profile web add dsh-arcgis-services-viewer@0.17.5
+dsh plugin --profile web add dsh-arcgis-services-viewer@latest
 dsh web
 ```
 
