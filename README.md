@@ -27,6 +27,7 @@ A DeepSeek Harness (DSH) plugin that opens a map workbench in the right sidebar,
   - Public services work without signing in; private content prompts login and jumps to the settings page
   - Supports common ArcGIS services and data sources: MapServer, FeatureServer, SceneServer, Voxel, ImageServer, WMTS, WMS, WFS, GeoJSON, CSV, 3D Tiles and more
   - Automatically switches to a 3D view when loading 3D services; Voxel creates a local scene with the matching coordinate system
+  - Opens Portal Web Map / Web Scene items as read-only views with their own basemap, layers and viewpoint; read-only views cannot be edited
 - **Map visualization**
   - Describe the colors, labels, classification, filtering, opacity or 3D effects you want in the conversation and let the Agent style the map
   - Supports 2D maps, 3D global scenes and local scenes
@@ -84,6 +85,7 @@ dsh web
 - Quick export captures the map view only and does not include custom DOM overlays such as legend cards
 - Intranet services with self-signed certificates or CORS disabled may be blocked by browser security policies
 - Layout printing, print service configuration and Save to Portal are not enabled yet
+- Portal Web Map / Web Scene are opened read-only; copying to an editable view is not supported yet — create a new view and reload the data if editing is needed
 - Layer load failures are currently summarized as a single banner in the view
 
 ---
@@ -107,6 +109,7 @@ DeepSeek Harness（DSH）的 ArcGIS 服务查看器插件：在会话右侧打�
   - 未登录时可直接使用公开服务；访问私有内容时会提示登录并跳转到设置页
   - 支持常见 ArcGIS 服务与数据源：MapServer、FeatureServer、SceneServer、Voxel、ImageServer、WMTS、WMS、WFS、GeoJSON、CSV、3D Tiles 等
   - 加载三维场景服务时自动切换到三维视图；Voxel 自动创建匹配坐标系的局部场景
+  - 支持以只读视图打开 Portal Web Map / Web Scene，保留其自带底图、图层和视角；只读视图不能修改图层、底图或样式
 - **地图可视化**
   - 在对话中描述你想要的配色、标注、分类、过滤、透明度或 3D 效果，由 Agent 完成地图样式调整
   - 支持 2D 地图、3D 全球场景和局部场景
@@ -164,4 +167,5 @@ dsh web
 - 快速出图只截取地图画面，不包含自定义叠加在页面上的图例卡片等元素
 - 访问内网自签证书或未开启跨域的服务时，可能受浏览器安全策略限制
 - 排版出图、打印服务配置和保存到 Portal 功能暂未启用
+- Portal Web Map / Web Scene 目前只支持只读查看，暂不支持复制为可编辑视图；需要编辑时请新建视图后重新加载数据
 - 图层加载失败目前会在视图内汇总为一条提示

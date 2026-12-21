@@ -24,4 +24,5 @@ export const TOOL_NAMES = {
   listViewFiles: 'arcgis_list_view_files',
   getViewInfo: 'arcgis_get_view_info',
   findClass: 'arcgis_find_class',
+  openPortalItem: 'arcgis_open_portal_item',
 };

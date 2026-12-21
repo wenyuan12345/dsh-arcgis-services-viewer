@@ -1909,7 +1909,7 @@ ${item.stack}` : ""}`
           syncedSceneRef.current = "";
           setRuntimeGeneration((value) => value + 1);
           setRuntimeError("");
-          reportRuntimeStatus("ready", "", activeRevisionRef.current);
+          reportRuntimeStatus("ready", "", activeRevisionRef.current, [], [], msg.scene || null);
         } else if (msg.type === "log") {
           const message = String(msg.message || "").trim().slice(0, 1e3);
           if (message && !revisionLogsRef.current.includes(message)) {
@@ -2021,6 +2021,12 @@ ${item.stack}` : ""}`
       if (syncedKeyRef.current === key) return;
       syncedKeyRef.current = key;
       syncedRevisionRef.current = activeRevision;
+      if (activeView.readonly) {
+        revisionErrorsRef.current = [];
+        revisionLogsRef.current = [];
+        setRuntimeError("");
+        return;
+      }
       const sceneKey = JSON.stringify({
         basemap: activeView.basemap || null,
         layers: activeView.layers || []
@@ -2194,6 +2200,7 @@ ${item.stack}` : ""}`
     }, [call]);
     const activeBasemapInfo = React.useMemo(() => {
       if (!activeView) return "\u65E0\u5E95\u56FE";
+      if (activeView.readonly) return "Portal \u5E95\u56FE\uFF08\u53EA\u8BFB\uFF09";
       const def = activeView.basemap;
       if (!def || def.id === "none") return "\u65E0\u5E95\u56FE";
       return def.title || def.id || "\u5E95\u56FE";
@@ -2270,6 +2277,7 @@ ${item.stack}` : ""}`
       }
     };
     const openBasemapMenu = async () => {
+      if (activeView?.readonly) return;
       const next = !basemapOpen;
       setBasemapOpen(next);
       if (!next) return;
@@ -2392,6 +2400,11 @@ ${item.stack}` : ""}`
                 }
               },
               h("span", { className: "dsh-arcgis-view-tab-name" }, view.title || "\u672A\u547D\u540D\u89C6\u56FE"),
+              view.readonly ? h(
+                "span",
+                { className: "dsh-arcgis-view-tab-kind", title: "\u53EA\u8BFB Portal Web Map / Web Scene" },
+                "\u53EA\u8BFB"
+              ) : null,
               is3d ? h(
                 "span",
                 { className: "dsh-arcgis-view-tab-kind" },
@@ -2426,9 +2439,9 @@ ${item.stack}` : ""}`
               {
                 type: "button",
                 className: "dsh-arcgis-btn dsh-arcgis-btn-ghost",
-                title: `\u5E95\u56FE\uFF1A${activeBasemapInfo}`,
+                title: activeView?.readonly ? "\u53EA\u8BFB Portal \u89C6\u56FE\u4E0D\u80FD\u4FEE\u6539\u5E95\u56FE" : `\u5E95\u56FE\uFF1A${activeBasemapInfo}`,
                 onClick: openBasemapMenu,
-                disabled: !activeViewId
+                disabled: !activeViewId || Boolean(activeView?.readonly)
               },
               "\u5E95\u56FE"
             ),
@@ -2481,7 +2494,7 @@ ${item.stack}` : ""}`
           "div",
           { className: "dsh-arcgis-map-wrap" },
           activeViewId && runtimeUrl ? h("iframe", {
-            key: `${sessionId || ""}:${activeViewId}:${activeSpatialReference}:${frameReload}:${runtimeUrl}`,
+            key: `${sessionId || ""}:${activeViewId}:${activeSpatialReference}:${frameReload}:${runtimeUrl}:${activeView?.readonly ? activeView?.portalItem?.savedAt || activeView?.portalItem?.itemModified || "" : ""}`,
             ref: iframeRef,
             className: "dsh-arcgis-map-frame",
             title: "ArcGIS \u5730\u56FE",

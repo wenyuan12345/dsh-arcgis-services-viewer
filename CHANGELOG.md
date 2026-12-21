@@ -2,6 +2,15 @@
 
 All notable changes to `dsh-arcgis-services-viewer` are documented in this file.
 
+## 0.18.0
+
+- Add read-only Portal Web Map / Web Scene support via `arcgis_open_portal_item`.
+- Read-only Portal items load from `portal-item.json` with their own basemap, layers and viewpoint; reuse an existing read-only view for the same item.
+- Read-only views reject layer, basemap, spatial reference, paint and file mutations in Host tools, API and the workbench; the map iframe shows a read-only badge and disables the basemap menu.
+- Anonymous Portal item data reads are supported for public Web Map / Web Scene items.
+- Runtime keeps the Web Map / Web Scene basemap and layers intact, reports the live scene snapshot, and ignores `portal-item.json` writes in the Vite watcher.
+- `arcgis_list_layers`, `arcgis_get_view_info`, `arcgis_list_views` and `arcgis_query_layer` show/use runtime layers for read-only views.
+
 ## 0.17.7
 
 - Prebundle common `@arcgis/core` style modules (renderers, symbols, LabelClass, geometryEngine, etc.) in Vite `optimizeDeps.include` to reduce first-paint full reloads when `paint.js` imports them.

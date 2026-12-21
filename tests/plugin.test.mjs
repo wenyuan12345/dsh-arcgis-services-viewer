@@ -669,6 +669,167 @@ test('host plugin: 注册工具并把图层写入工作空间', async () => {
   }
 });
 
+test('portal item: 只读打开 Portal Web Map / Web Scene', async () => {
+  const webmapId = 'a'.repeat(32);
+  const websceneId = 'b'.repeat(32);
+  const mock = await startServer((req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    res.setHeader('content-type', 'application/json; charset=utf-8');
+    if (url.pathname.endsWith('/sharing/rest/search')) {
+      res.end(
+        JSON.stringify({
+          results: [
+            { id: webmapId, title: 'Demo WebMap', type: 'Web Map', owner: 'public' },
+            { id: websceneId, title: 'Demo WebScene', type: 'Web Scene', owner: 'public' },
+          ],
+        })
+      );
+      return;
+    }
+    if (url.pathname.endsWith(`/sharing/rest/content/items/${webmapId}`)) {
+      res.end(
+        JSON.stringify({
+          id: webmapId,
+          title: 'Demo WebMap',
+          type: 'Web Map',
+          owner: 'public',
+          modified: 1,
+        })
+      );
+      return;
+    }
+    if (url.pathname.endsWith(`/sharing/rest/content/items/${webmapId}/data`)) {
+      res.end(
+        JSON.stringify({
+          operationalLayers: [],
+          baseMap: { baseMapLayers: [] },
+          spatialReference: { wkid: 3857 },
+        })
+      );
+      return;
+    }
+    if (url.pathname.endsWith(`/sharing/rest/content/items/${websceneId}`)) {
+      res.end(
+        JSON.stringify({
+          id: websceneId,
+          title: 'Demo WebScene',
+          type: 'Web Scene',
+          owner: 'public',
+          modified: 2,
+        })
+      );
+      return;
+    }
+    if (url.pathname.endsWith(`/sharing/rest/content/items/${websceneId}/data`)) {
+      res.end(
+        JSON.stringify({
+          viewingMode: 'local',
+          spatialReference: { wkid: 4490 },
+          operationalLayers: [],
+        })
+      );
+      return;
+    }
+    res.statusCode = 404;
+    res.end('{}');
+  });
+  const dir = tempDir('dsh-arcgis-portal-item-');
+  const oldEnv = process.env.DSH_ARCGIS_VIEWER_WORKSPACE;
+  process.env.DSH_ARCGIS_VIEWER_WORKSPACE = dir;
+  try {
+    const baseDir = path.join(dir, '.dsh-arcgis-services-viewer');
+    fs.mkdirSync(baseDir, { recursive: true });
+    const seedConfig = new PluginConfig({ rootDir: baseDir });
+    seedConfig.upsertPortal({
+      url: `${mock.base}/portal`,
+      name: 'Mock Portal',
+      username: 'public',
+      makeActive: true,
+    });
+    const tools = [];
+    const ctx = {
+      effect(fn) {
+        fn();
+      },
+      tools: {
+        register(definition) {
+          tools.push(definition);
+        },
+      },
+      inject() {},
+    };
+    apply(ctx);
+    const openTool = tools.find((tool) => tool.name === 'arcgis_open_portal_item');
+    assert.ok(openTool);
+    const exec = { agent: { id: 'session-portal-item' } };
+
+    const opened = await openTool.execute({ item: 'Demo WebMap' }, exec);
+    assert.equal(opened.ok, true);
+    assert.equal(opened.mode, 'readonly');
+    assert.equal(opened.reused, false);
+    assert.equal(opened.view.readonly, true);
+    assert.equal(opened.viewType, 'map');
+    assert.equal(opened.portalItem.itemId, webmapId);
+    assert.ok(fs.existsSync(path.join(opened.viewDir, 'portal-item.json')));
+    const snapshot = JSON.parse(
+      fs.readFileSync(path.join(opened.viewDir, 'portal-item.json'), 'utf8')
+    );
+    assert.equal(snapshot.itemId, webmapId);
+    assert.equal(snapshot.data.spatialReference.wkid, 3857);
+
+    const reused = await openTool.execute({ item: webmapId }, exec);
+    assert.equal(reused.ok, true);
+    assert.equal(reused.reused, true);
+    assert.equal(reused.viewId, opened.viewId);
+
+    const scene = await openTool.execute({ item: websceneId }, exec);
+    assert.equal(scene.ok, true);
+    assert.equal(scene.mode, 'readonly');
+    assert.equal(scene.viewType, 'local-scene');
+    assert.equal(scene.spatialReference, 4490);
+
+    const writePaint = tools.find((tool) => tool.name === 'arcgis_write_paint');
+    await assert.rejects(
+      () => writePaint.execute({ code: 'export function paint(ctx) {}' }, exec),
+      /只读/
+    );
+    const writeFile = tools.find((tool) => tool.name === 'arcgis_write_view_file');
+    await assert.rejects(
+      () => writeFile.execute({ path: 'src/helper.js', content: 'export const x = 1;' }, exec),
+      /只读/
+    );
+    const addLayer = tools.find((tool) => tool.name === 'arcgis_add_layer');
+    await assert.rejects(
+      () => addLayer.execute({ service: `${mock.base}/MapServer` }, exec),
+      /只读/
+    );
+    const setBasemap = tools.find((tool) => tool.name === 'arcgis_set_basemap');
+    await assert.rejects(() => setBasemap.execute({ basemap: 'tianditu-img-w' }, exec), /只读/);
+    const describe = tools.find((tool) => tool.name === 'arcgis_describe_service');
+    await assert.rejects(
+      () => describe.execute({ service: webmapId }, exec),
+      /arcgis_open_portal_item/
+    );
+
+    const listLayers = tools.find((tool) => tool.name === 'arcgis_list_layers');
+    const listed = await listLayers.execute({}, exec);
+    assert.match(listed.message, /只读 Portal Web Scene/);
+    const getInfo = tools.find((tool) => tool.name === 'arcgis_get_view_info');
+    const info = await getInfo.execute({}, exec);
+    assert.equal(info.readonly, true);
+    assert.match(info.message, /只读/);
+    const listViews = tools.find((tool) => tool.name === 'arcgis_list_views');
+    const views = await listViews.execute({}, exec);
+    assert.equal(views.views.filter((view) => view.readonly).length, 2);
+    assert.ok(views.views.some((view) => view.readonly && view.portalItem?.itemId === webmapId));
+  } finally {
+    if (oldEnv === undefined) delete process.env.DSH_ARCGIS_VIEWER_WORKSPACE;
+    else process.env.DSH_ARCGIS_VIEWER_WORKSPACE = oldEnv;
+    await new Promise((resolve) => mock.server.close(resolve));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('api: health / state / 添加图层 / Vite 运行时模板', async () => {
   const dir = tempDir('dsh-arcgis-api-');
   const workspace = new ViewerWorkspace({ hostWorkspace: dir });
@@ -972,6 +1133,10 @@ test('runtime-template: 使用完整 @arcgis/core 与 Vite HMR', () => {
   assert.match(source, /case 'getViewState'/);
   assert.match(source, /currentSceneSnapshot/);
   assert.match(source, /post\(\{ type: 'interact' \}\)/);
+  assert.match(source, /skipped: 'readonly-portal-item'/);
+  assert.match(source, /只读 Portal 视图不能修改图层/);
+  assert.match(source, /只读 Portal 视图不能修改底图/);
+  assert.match(source, /skipped: 'readonly-portal-item', errors: \[\]/);
   assert.match(source, /ctx\.log|log: \(\.\.\.args\)/);
   assert.doesNotMatch(source, /new URL\(`\.\.\/\$\{/);
   assert.doesNotMatch(source, /js\.arcgis\.com/);

@@ -499,6 +499,7 @@ export function createApiHandler({
           const allowed = {};
           if (body.title !== undefined) allowed.title = String(body.title || '未命名视图').trim() || '未命名视图';
           if (body.spatialReference !== undefined) {
+            workspace.assertEditableView(viewId, '修改视图坐标系');
             allowed.spatialReference =
               body.spatialReference === null || body.spatialReference === 'auto'
                 ? null

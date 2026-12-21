@@ -229,8 +229,23 @@ export async function getPortalItem(config, itemId) {
 export async function portalItemData(config, itemId) {
   const profile = config.activePortal();
   if (!profile) throw loginErrorFor(null);
-  if (!profile.signedIn) throw loginErrorFor(profile);
-  return portal.itemData(sourceOf(profile), itemId);
+  const lookupSource = profile.signedIn ? sourceOf(profile) : anonymousSource(profile);
+  try {
+    return await portal.itemData(lookupSource, itemId);
+  } catch (err) {
+    const message = err?.message || String(err);
+    const inaccessible =
+      isAuthFailure(err) ||
+      /not\s*found|does not exist|inaccessible|permission|拒绝访问|无权|不存在/i.test(message);
+    if (inaccessible) {
+      if (profile.signedIn && isAuthFailure(err)) {
+        config.updatePortal(profile.id, { signedIn: false });
+        throw loginErrorFor(profile, message);
+      }
+      if (!profile.signedIn) throw loginErrorFor(profile, message);
+    }
+    throw err;
+  }
 }
 
 export async function portalAuthForRuntime(config) {

@@ -287,6 +287,8 @@ export class ViteRuntimeManager {
             '**/view.json',
             '**/view.json.bak',
             '**/runtime-status.json',
+            '**/portal-item.json',
+            '**/portal-item.json.bak',
             '**/config.json',
             '**/config.json.bak',
             '**/*.tmp-*',

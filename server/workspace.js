@@ -64,6 +64,22 @@ function slugId(prefix) {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
 }
 
+function normalizePortalItemMeta(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const itemId = String(raw.itemId || raw.id || '');
+  return {
+    id: String(raw.id || itemId),
+    itemId,
+    title: String(raw.title || ''),
+    type: String(raw.type || ''),
+    portalId: String(raw.portalId || ''),
+    portalName: String(raw.portalName || ''),
+    url: String(raw.url || ''),
+    itemModified: raw.itemModified ? String(raw.itemModified) : null,
+    savedAt: raw.savedAt ? String(raw.savedAt) : '',
+  };
+}
+
 function normalizeRuntimeScene(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const layers = Array.isArray(raw.layers) ? raw.layers.slice(0, 100) : [];
@@ -209,7 +225,8 @@ export class ViewerWorkspace {
           ? null
           : Number(meta.spatialReference) || null,
       revision: Number(meta.revision) || 1,
-      portalItem: meta.portalItem && typeof meta.portalItem === 'object' ? meta.portalItem : null,
+      readonly: Boolean(meta.readonly),
+      portalItem: normalizePortalItemMeta(meta.portalItem),
       createdAt: String(meta.createdAt || nowIso()),
       updatedAt: String(meta.updatedAt || meta.createdAt || nowIso()),
     };
@@ -306,6 +323,9 @@ export class ViewerWorkspace {
     spatialReference = null,
     basemap = null,
     activate = true,
+    readonly = false,
+    portalItem = null,
+    portalSnapshot = null,
   } = {}) {
     const allowed = new Set(['map', 'global-scene', 'local-scene']);
     let type = allowed.has(viewType) ? viewType : 'map';
@@ -322,19 +342,30 @@ export class ViewerWorkspace {
     fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
     fs.mkdirSync(path.join(dir, 'outputs'), { recursive: true });
     const now = nowIso();
+    const portalMeta = readonly ? normalizePortalItemMeta(portalItem) : null;
     const meta = {
       id,
       title: String(title || '未命名视图').trim() || '未命名视图',
       viewType: type,
       spatialReference: sr,
       revision: 1,
+      ...(readonly ? { readonly: true, portalItem: portalMeta } : {}),
       createdAt: now,
       updatedAt: now,
     };
     writeJsonFile(path.join(dir, 'view.json'), meta, { backup: false });
+    if (readonly && portalSnapshot && typeof portalSnapshot === 'object') {
+      writeJsonFile(path.join(dir, 'portal-item.json'), portalSnapshot, { backup: false });
+    }
     writeJsonFile(
       path.join(dir, 'scene.json'),
-      { type, spatialReference: sr, basemap: basemap || null, view: null, layers: [] },
+      {
+        type,
+        spatialReference: sr,
+        basemap: readonly ? null : basemap || null,
+        view: null,
+        layers: [],
+      },
       { backup: false }
     );
     const paintFile = path.join(dir, 'src', 'paint.js');
@@ -343,6 +374,43 @@ export class ViewerWorkspace {
     }
     if (activate) this.setActiveView(id);
     return this.getView(id);
+  }
+
+  assertEditableView(id, action = '修改') {
+    const viewId = this.assertViewId(id);
+    const meta = this.readViewMeta(viewId);
+    if (!meta) throw new Error(`视图不存在：${viewId}`);
+    if (meta.readonly) {
+      const kind = meta.portalItem?.type || 'Portal 条目';
+      throw new Error(
+        `当前视图是只读 Portal ${kind}（${meta.title}），不能${action}；请新建可编辑视图后重新加载数据`
+      );
+    }
+    return meta;
+  }
+
+  portalItemPath(id) {
+    return path.join(this.taskDir(id), 'portal-item.json');
+  }
+
+  readPortalItem(id) {
+    return readJsonFile(this.portalItemPath(id), { fallback: null });
+  }
+
+  writePortalItemSnapshot(id, snapshot, { portalItem = null, resetViewState = false } = {}) {
+    const viewId = this.assertViewId(id);
+    if (!this.viewExists(viewId)) throw new Error(`视图不存在：${viewId}`);
+    const meta = this.readViewMeta(viewId);
+    if (!meta?.readonly) throw new Error(`视图不是只读 Portal 视图：${viewId}`);
+    writeJsonFile(this.portalItemPath(viewId), snapshot, { backup: false });
+    if (resetViewState) {
+      const scene = this.readScene(viewId);
+      scene.view = null;
+      this.writeScene(viewId, scene);
+    }
+    return this.updateViewMeta(viewId, {
+      ...(portalItem ? { portalItem: normalizePortalItemMeta(portalItem) } : {}),
+    });
   }
 
   updateViewMeta(id, patch = {}) {
@@ -375,6 +443,7 @@ export class ViewerWorkspace {
 
   setBasemap(id, basemap, { spatialReference } = {}) {
     const viewId = this.assertViewId(id);
+    this.assertEditableView(viewId, '切换底图');
     const scene = this.readScene(viewId);
     scene.basemap = basemap && typeof basemap === 'object' ? basemap : null;
     const updateSr = spatialReference !== undefined;
@@ -437,6 +506,7 @@ export class ViewerWorkspace {
 
   updateLayer(viewId, layerRef, patch = {}) {
     const id = this.assertViewId(viewId);
+    this.assertEditableView(id, '修改图层');
     const target = String(layerRef || '');
     const scene = this.readScene(id);
     const layer = scene.layers.find(
@@ -527,6 +597,7 @@ export class ViewerWorkspace {
   }
 
   writeViewFile(id, relPath, content, { encoding = 'utf8' } = {}) {
+    this.assertEditableView(id, '写入视图文件');
     const { abs, rel } = this.normalizeViewFilePath(id, relPath);
     fs.mkdirSync(path.dirname(abs), { recursive: true });
     const buffer =
@@ -641,6 +712,7 @@ export class ViewerWorkspace {
 
   addLayer(viewId, spec = {}) {
     const id = this.assertViewId(viewId);
+    this.assertEditableView(id, '添加图层');
     if (!this.viewExists(id)) throw new Error(`视图不存在：${id}`);
     const layer = normalizeLayer(spec);
     const scene = this.readScene(id);
@@ -674,6 +746,7 @@ export class ViewerWorkspace {
 
   removeLayer(viewId, layerRef) {
     const id = this.assertViewId(viewId);
+    this.assertEditableView(id, '移除图层');
     if (!this.viewExists(id)) throw new Error(`视图不存在：${id}`);
     const target = String(layerRef || '');
     const scene = this.readScene(id);
@@ -701,7 +774,11 @@ export class ViewerWorkspace {
         viewType: view.viewType,
         spatialReference: view.spatialReference,
         revision: view.revision,
-        layerCount: this.readScene(view.id).layers.length,
+        readonly: Boolean(view.readonly),
+        portalItem: view.portalItem || null,
+        layerCount: view.readonly
+          ? this.readRuntimeStatus(view.id)?.scene?.layerCount || 0
+          : this.readScene(view.id).layers.length,
         updatedAt: view.updatedAt,
       })),
       view: activeViewId ? this.getView(activeViewId) : null,

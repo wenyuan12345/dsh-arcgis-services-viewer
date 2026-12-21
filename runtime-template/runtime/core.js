@@ -473,7 +473,11 @@ let currentBasemapLabels = true;
 let basemapChosen = false;
 let lastPluginBasemapJson = JSON.stringify(INITIAL_SCENE?.basemap || null);
 
-if (INITIAL_BASEMAP) {
+if (READONLY_PORTAL_ITEM) {
+  // 只读 Portal 条目自带底图，不要在外壳启动时覆盖成无底图。
+  currentBasemapId = 'portal';
+  basemapChosen = true;
+} else if (INITIAL_BASEMAP) {
   currentBasemapId = 'portal';
   basemapChosen = true;
 }
@@ -531,6 +535,7 @@ async function portalBasemapFrom(def) {
 }
 
 async function setBasemap(id, labels = true, portalDef = null) {
+  if (READONLY_PORTAL_ITEM) throw new Error('只读 Portal 视图不能修改底图');
   if (portalDef && Array.isArray(portalDef.baseMapLayers)) {
     const basemap = await portalBasemapFrom(portalDef);
     if (basemap) {
@@ -966,6 +971,7 @@ function describeForScene(layer) {
     }
   } else {
     const subs = layer.allSublayers ? layer.allSublayers.toArray() : [];
+    item.url = layerPublicUrl(layer);
     item.supportsDynamicLayers = Boolean(layer.supportsDynamicLayers);
     item.sublayers = subs.map((s) => ({
       id: s.id ?? s.sublayerId ?? null,
@@ -1224,7 +1230,18 @@ function whenNotUpdating(timeoutMs = 6000) {
 }
 
 async function doApply() {
-  if (READONLY_PORTAL_ITEM) return { skipped: 'readonly-portal-item' };
+  if (READONLY_PORTAL_ITEM) {
+    // 只读 Portal 条目不能写 paint.js，但仍上报场景快照供外壳和 Agent 读取。
+    post({
+      type: 'applied',
+      ms: 0,
+      layerCount: map.layers.length,
+      drawHint: view.updating ? 'drawing' : 'idle',
+      skipped: 'readonly-portal-item',
+      scene: currentSceneSnapshot(),
+    });
+    return { skipped: 'readonly-portal-item' };
+  }
   const mod = activeModule;
   const startedAt = performance.now();
 
@@ -1403,6 +1420,7 @@ async function addLayer(
   } = {},
   { reapply = true } = {}
 ) {
+  if (READONLY_PORTAL_ITEM) throw new Error('只读 Portal 视图不能修改图层');
   if (!url) throw new Error('缺少服务地址');
   const layerLoadTimeoutMs =
     Number.isFinite(Number(timeoutMs)) && Number(timeoutMs) > 0
@@ -1686,6 +1704,7 @@ function getState() {
 }
 
 function removeLayer({ key, url, title } = {}) {
+  if (READONLY_PORTAL_ITEM) throw new Error('只读 Portal 视图不能修改图层');
   let layer = key ? layerKeys.get(key) : null;
   if (!layer) {
     const normalized = url ? String(url).replace(/\/+$/, '') : '';
@@ -2274,6 +2293,7 @@ async function applyView(args = {}) {
 
 async function syncViewCompat(viewData) {
   if (!viewData) return getState();
+  if (READONLY_PORTAL_ITEM) return { ...getState(), skipped: 'readonly-portal-item', errors: [] };
   const errors = [];
   const nextBasemap = JSON.stringify(viewData.basemap || null);
   if (nextBasemap !== lastPluginBasemapJson) {
@@ -2626,6 +2646,7 @@ view
       spatialReference: view.spatialReference.wkid,
       basemap: currentBasemapId,
       labels: currentBasemapLabels,
+      scene: currentSceneSnapshot(),
     });
     applyNow(activeModule);
     if (globalThis.__GEOVIEW_EXPORT_BUILD__) bootStandalone();

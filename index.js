@@ -31,6 +31,7 @@ import {
   isPortalLoginRequiredError,
   PortalLoginRequiredError,
   portalAuthForRuntime,
+  portalItemData,
   portalLoginInfo,
   portalPrintingServices,
   searchPortal,
@@ -51,6 +52,7 @@ const ARCGIS_VIEWER_PROMPT = `## ArcGIS 地图可视化工作台（dsh-arcgis-se
   - \`arcgis_query_layer\`：查询图层/子图层要素数、属性样例、字段唯一值（Host 侧自动带 Portal token）
   - \`arcgis_list_basemaps\` / \`arcgis_set_basemap\`
   - \`arcgis_list_views\` / \`arcgis_create_view\` / \`arcgis_switch_view\`
+  - \`arcgis_open_portal_item\`：以只读视图打开 Portal Web Map / Web Scene（item 标题、id 或 URL）；只读视图不能修改图层、底图、坐标系或样式
   - \`arcgis_write_paint\` / \`arcgis_write_view_file\` / \`arcgis_list_view_files\`
   - \`arcgis_find_class\`：按类名或关键词查 @arcgis/core 模块路径
   - \`arcgis_print_view\`：快速出图（PNG/JPG/图片型 PDF）
@@ -88,6 +90,7 @@ const ARCGIS_VIEWER_PROMPT = `## ArcGIS 地图可视化工作台（dsh-arcgis-se
 7. 底图坐标系与视图不一致时 \`arcgis_set_basemap\` 会自动切换视图坐标系并重建运行时；全球场景只允许 3857 底图。不要主动写死坐标系，只有数据/底图不一致或用户明确要求 4490/4326/3857 时才用 \`arcgis_create_view\` 的 spatial_reference 或在现有视图中调整；修改坐标系会重建视图并清空相机，调用前说明影响。坐标逻辑用 \`ctx.view.spatialReference\` / \`ctx.view.extent\`，不要写死范围。
 8. 当前版本不做空间分析、实时流、地理编码或任意 Python；保存到 Portal 和排版出图暂未启用。用户明确要求“打印/出图/导出当前视图/下载图片/导出 PDF”时调用 \`arcgis_print_view\`：只支持快速出图（PNG/JPG/图片型 PDF），出图后会自动下载一次；没有“下载文件”按钮。print_view 不修改地图、paint.js 或当前视野。
 9. 3D 场景：用 \`ctx.mode\` 判断 map / global / local；3D 相机用 \`ctx.camera()\` 读取，不要把 2D extent 当相机；默认地面是平的，用户明确要地形时在 paint.js 里调用 \`ctx.setGround({ url })\`，不要改 runtime。
+10. 用户要求打开 Portal 里的 Web Map / Web Scene 时，调用 \`arcgis_open_portal_item\`（传标题、item id 或 Portal 条目 URL），不要用 \`arcgis_add_service_to_map\` 或 \`arcgis_describe_service\`。Web Map / Web Scene 以只读视图打开，自带底图、图层和视角；只读视图不能修改图层、底图、坐标系或 paint.js。如果用户要编辑，说明只读限制，并用 \`arcgis_create_view\` 新建空白可编辑视图后重新加载需要的服务（不提供复制为可编辑视图）。
 
 ### 工作循环与验证
 1. 用户提出需求时，先调用 \`arcgis_get_view_info\` 看当前 src/paint.js 和实时场景快照；只有工具报错明确指向 runtime 时才考虑 runtime，不要一开始就翻 runtime 源码或 node_modules。
@@ -158,6 +161,7 @@ paint.js 是普通 ESM，需要什么类就 import 什么类：
 
 ### 硬性规则
 - 只能写入 src/ 和 assets/，runtime/ 一律不许改。
+- 只读 Portal 视图（Web Map / Web Scene）不能写入 paint.js、文件、图层、底图或坐标系；不要尝试用 \`arcgis_write_paint\` / \`arcgis_add_service_to_map\` / \`arcgis_set_basemap\` 修改它；可以查看场景快照、切换视图和打印。需要编辑时引导用户新建视图。
 - 底图通过 \`arcgis_list_basemaps\` / \`arcgis_set_basemap\` 选择；不要通过 paint.js 直接改 \`ctx.map.basemap\`。
 - 不要修改 \`view.spatialReference\`；坐标相关逻辑用 \`ctx.view.spatialReference\` / \`ctx.view.extent\`，不要写死范围。
 - paint.js 必须导出 \`paint(ctx)\` 函数，可以返回一个 cleanup 函数用于撤销本次改动。paint 会被反复调用，必须幂等，不要在 paint 里用 add_service_to_map 或往地图里反复 add 图层。
@@ -529,6 +533,8 @@ async function resolveServiceRef(config, ref, { types, modeValue = 'auto' } = {}
             'GeoJSON',
             'CSV',
             'Tile Layer',
+            'Web Map',
+            'Web Scene',
           ],
     num: 100,
   });
@@ -555,6 +561,11 @@ async function resolveServiceRef(config, ref, { types, modeValue = 'auto' } = {}
 
 async function describeResolved(config, resolved, rawLayerId, modeValue = 'auto') {
   const { profile, item } = resolved;
+  if (['Web Map', 'Web Scene'].includes(String(item?.type || ''))) {
+    throw new Error(
+      `「${item.title || item.id}」是 ${item.type}，不是图层服务；请使用 ${TOOL_NAMES.openPortalItem} 打开只读视图`
+    );
+  }
   const token = await tokenForPortal(config, profile, item);
   const specialKind = specialPortalKind(item, modeValue);
   if (specialKind) {
@@ -684,6 +695,100 @@ export function apply(ctx) {
     };
   }
 
+  function assertEditableActiveView(workspace, viewId = '', action = '修改') {
+    const targetId = String(viewId || workspace.state().activeViewId || '');
+    if (!targetId || !workspace.viewExists(targetId)) throw new Error('当前没有可用视图');
+    return workspace.assertEditableView(targetId, action);
+  }
+
+  function readonlyViewTypeForItem(item, data) {
+    if (item?.type !== 'Web Scene') return 'map';
+    const mode = data?.viewingMode || data?.initialViewProperties?.viewingMode;
+    return mode === 'local' ? 'local-scene' : 'global-scene';
+  }
+
+  function spatialReferenceFromItemData(data) {
+    const raw = data?.spatialReference?.latestWkid || data?.spatialReference?.wkid;
+    const sr = Number(raw) || null;
+    return sr === 102100 ? 3857 : sr;
+  }
+
+  async function openPortalItemInWorkspace(workspace, ref) {
+    const text = String(ref || '').trim();
+    if (!text) throw new Error('请提供 Web Map / Web Scene 的标题、item id 或 URL');
+    const resolved = await resolveServiceRef(config, text, { types: ['Web Map', 'Web Scene'] });
+    const { profile, item } = resolved;
+    if (!['Web Map', 'Web Scene'].includes(String(item?.type || ''))) {
+      throw new Error(
+        `「${item?.title || item?.id || text}」是 ${item?.type || '未知类型'}，不是 Web Map / Web Scene；图层请用 ${TOOL_NAMES.addService}`
+      );
+    }
+    if (!item.id) throw new Error('无法识别 Portal 条目 id');
+    const data = await portalItemData(config, item.id);
+    if (!data || typeof data !== 'object') throw new Error('Portal 条目数据为空，无法打开');
+    const activePortal = config.activePortal();
+    const portalId = activePortal?.id || profile?.id || '';
+    const portalName = activePortal?.name || profile?.name || activePortal?.url || '';
+    const portalUrl = normalizePortalUrl(activePortal?.url || profile?.url || '');
+    const viewType = readonlyViewTypeForItem(item, data);
+    const itemSr = spatialReferenceFromItemData(data);
+    const spatialReference =
+      viewType === 'global-scene' ? 3857 : viewType === 'local-scene' ? itemSr || 4326 : itemSr;
+    const snapshot = {
+      portalId,
+      itemId: item.id,
+      type: item.type,
+      title: item.title || data.title || 'Portal 条目',
+      itemModified: item.modified || null,
+      savedAt: new Date().toISOString(),
+      data,
+    };
+    const portalItem = {
+      id: item.id,
+      itemId: item.id,
+      title: snapshot.title,
+      type: item.type,
+      portalId,
+      portalName,
+      url: portalUrl ? `${portalUrl}/home/item.html?id=${item.id}` : '',
+      itemModified: item.modified || null,
+      savedAt: snapshot.savedAt,
+    };
+    const existing = workspace
+      .listViews()
+      .find(
+        (view) =>
+          view.readonly &&
+          view.portalItem?.portalId === portalId &&
+          view.portalItem?.itemId === item.id
+      );
+    let view;
+    let reused = false;
+    if (existing) {
+      reused = true;
+      const changed = String(existing.portalItem?.itemModified || '') !== String(snapshot.itemModified || '');
+      view = workspace.writePortalItemSnapshot(existing.id, snapshot, {
+        portalItem,
+        resetViewState: changed,
+      });
+      if (workspace.state().activeViewId !== existing.id) {
+        workspace.setActiveView(existing.id);
+      }
+    } else {
+      view = workspace.createView({
+        title: snapshot.title,
+        viewType,
+        spatialReference,
+        basemap: null,
+        activate: true,
+        readonly: true,
+        portalItem,
+        portalSnapshot: snapshot,
+      });
+    }
+    return { view, reused, item, portalItem, portalName, viewType: view.viewType, spatialReference: view.spatialReference };
+  }
+
   register(
     {
       name: TOOL_NAMES.ping,
@@ -783,6 +888,111 @@ export function apply(ctx) {
       },
     },
     'dsh-arcgis-services-viewer: find class tool'
+  );
+
+  register(
+    withPortalLoginFallback(
+      {
+        name: TOOL_NAMES.openPortalItem,
+        description:
+          'Open a Portal Web Map or Web Scene as a read-only view in the current session and activate it. Accepts an item title, 32-char item id, or Portal item URL. The item is loaded from portal-item.json with its own basemap, layers and viewpoint; read-only views cannot be modified (layers, basemap, spatial reference, paint.js). To edit, create a new view and add services to it. If the same item is already open as a read-only view, it is reused.',
+        parameters: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['item'],
+          properties: {
+            item: {
+              type: 'string',
+              description: 'Web Map / Web Scene title, 32-char Portal item id, or Portal item URL.',
+            },
+          },
+        },
+        output: {
+          schema: {
+            type: 'object',
+            additionalProperties: true,
+            required: ['ok', 'message'],
+            properties: {
+              ok: { type: 'boolean' },
+              mode: { type: 'string' },
+              reused: { type: 'boolean' },
+              viewId: { type: 'string' },
+              view: { type: 'object' },
+              item: { type: 'object' },
+              portalItem: { type: 'object' },
+              runtimeStatus: { type: 'object' },
+              runtimeScene: { type: 'object' },
+              message: { type: 'string' },
+              needsLogin: { type: 'boolean' },
+              settingsSection: { type: 'string' },
+              portal: { type: 'object' },
+            },
+          },
+          render(_args, value) {
+            return toolResultText([value.message]);
+          },
+        },
+        async execute(args = {}, exec) {
+          const workspace = workspaceFor(sessionIdOf(exec));
+          workspace.init();
+          const opened = await openPortalItemInWorkspace(workspace, args.item);
+          const viewId = opened.view.id;
+          const revision = opened.view.revision || 0;
+          const waitState = beginRuntimeMutation(workspace, viewId, revision);
+          focus.notify(sessionIdOf(exec));
+          const runtimeStatus = await finishRuntimeMutation(workspace, viewId, revision, {
+            recent: waitState.recent,
+            timeoutMs: 10000,
+          });
+          const outcome = runtimeOutcome(runtimeStatus, revision);
+          const typeLabel = opened.item.type === 'Web Scene' ? 'Web Scene' : 'Web Map';
+          const layerCount = Array.isArray(opened.item?.data?.operationalLayers)
+            ? opened.item.data.operationalLayers.length
+            : null;
+          const baseMessage =
+            `已打开只读 Portal ${typeLabel}「${opened.view.title}」${opened.reused ? '（复用已打开视图）' : ''}，视图 id=${viewId}，类型=${opened.viewType}。` +
+            `\n该视图为只读 Portal 条目：图层、底图、坐标系和样式均不可修改；需要编辑请用 ${TOOL_NAMES.createView} 新建视图后重新加载数据。`;
+          return {
+            ok: true,
+            mode: 'readonly',
+            reused: opened.reused,
+            viewId,
+            view: opened.view,
+            viewType: opened.viewType,
+            spatialReference: opened.spatialReference,
+            item: {
+              id: opened.item.id,
+              title: opened.item.title || opened.view.title,
+              type: opened.item.type,
+              url: opened.portalItem.url || '',
+              owner: opened.item.owner || '',
+              layerCount,
+            },
+            portalItem: opened.portalItem,
+            workspace: workspace.rootDir,
+            viewDir: workspace.taskDir(viewId),
+            runtimeStatus,
+            runtimeScene: outcome.relevant?.scene || null,
+            runtimeError: outcome.runtimeError,
+            runtimeErrors: outcome.errors,
+            message: appendRuntimeNote(baseMessage, outcome),
+          };
+        },
+        presentCall(args) {
+          return {
+            card: 'generic',
+            title: '打开 Portal Web Map / Web Scene',
+            kind: 'other',
+            rawInput: args,
+          };
+        },
+        isConcurrencySafe() {
+          return false;
+        },
+      },
+      () => ({ ok: false, viewId: '', view: {}, item: {} })
+    ),
+    'dsh-arcgis-services-viewer: open portal item tool'
   );
 
   register(
@@ -995,6 +1205,7 @@ export function apply(ctx) {
     async execute(args = {}, exec) {
       const workspace = workspaceFor(sessionIdOf(exec));
       workspace.init();
+      assertEditableActiveView(workspace, '', '添加图层');
       const service = String(args.service || '').trim();
       if (!service) throw new Error('service 不能为空');
       const modeValue = String(args.mode || 'auto').toLowerCase();
@@ -1226,9 +1437,12 @@ export function apply(ctx) {
         const state = workspace.state();
         const viewId = String(args.view_id || state.activeViewId || '');
         const view = viewId ? workspace.getView(viewId) : null;
-        const layers = view?.layers || [];
         const viewDir = viewId && workspace.viewExists(viewId) ? workspace.taskDir(viewId) : '';
         const runtimeStatus = viewId && workspace.viewExists(viewId) ? workspace.readRuntimeStatus(viewId) : null;
+        const runtimeLayers = Array.isArray(runtimeStatus?.scene?.layers)
+          ? runtimeStatus.scene.layers
+          : [];
+        const layers = view?.readonly && runtimeLayers.length ? runtimeLayers : view?.layers || [];
         focus.notify(sessionIdOf(exec));
         const layerLines = layers.map((layer) => {
           const fields = Array.isArray(layer.fields) && layer.fields.length
@@ -1263,13 +1477,13 @@ export function apply(ctx) {
           runtimeStatus,
           layers,
           message: [
-            layers.length
-              ? `视图「${view?.title || viewId}」共有 ${layers.length} 个图层：`
-              : `视图「${view?.title || viewId}」还没有图层。`,
+            `视图「${view?.title || viewId}」${view?.readonly ? `（只读 Portal ${view.portalItem?.type || '条目'}）` : ''}共 ${layers.length} 个图层：`,
             ...layerLines,
             `工作空间：${workspace.rootDir}${viewDir ? `；视图目录：${viewDir}` : ''}`,
             runtimeText,
-            `可视化提示：动态 MapServer 用 ctx.findSublayer(子图层 id/标题) 后 ctx.style(...)；查看属性值和唯一值请调用 ${TOOL_NAMES.queryLayer}，不需要读插件源码或使用 web_fetch。`,
+            view?.readonly
+              ? '只读 Portal 视图不能修改图层、底图、坐标系或样式。'
+              : `可视化提示：动态 MapServer 用 ctx.findSublayer(子图层 id/标题) 后 ctx.style(...)；查看属性值和唯一值请调用 ${TOOL_NAMES.queryLayer}，不需要读插件源码或使用 web_fetch。`,
           ].join('\n'),
         };
       },
@@ -1350,8 +1564,16 @@ export function apply(ctx) {
           if (!viewId || !workspace.viewExists(viewId)) throw new Error('当前没有可用视图');
           const view = workspace.getView(viewId);
           if (!view) throw new Error('当前没有可用视图');
+          let queryView = view;
+          if (view.readonly && !(view.layers?.length)) {
+            const runtimeStatus = workspace.readRuntimeStatus(viewId);
+            const runtimeLayers = Array.isArray(runtimeStatus?.scene?.layers)
+              ? runtimeStatus.scene.layers
+              : [];
+            if (runtimeLayers.length) queryView = { ...view, layers: runtimeLayers };
+          }
           try {
-            const result = await queryLayerAttributes(config, view, args);
+            const result = await queryLayerAttributes(config, queryView, args);
             focus.notify(sessionIdOf(exec));
             return { ...result, viewId };
           } catch (err) {
@@ -1401,6 +1623,8 @@ export function apply(ctx) {
           properties: {
             ok: { type: 'boolean' },
             viewId: { type: 'string' },
+            readonly: { type: 'boolean' },
+            portalItem: { type: 'object' },
             workspace: { type: 'string' },
             viewDir: { type: 'string' },
             paths: { type: 'object' },
@@ -1437,12 +1661,29 @@ export function apply(ctx) {
           paint: workspace.paintPath(viewId),
           outputs: workspace.outputsDir(viewId),
         };
-        const layers = Array.isArray(view?.layers) ? view.layers : [];
         const files = workspace.listViewFiles(viewId);
         const paintCode = workspace.readPaint(viewId);
         const runtimeStatus = workspace.readRuntimeStatus(viewId);
+        const runtimeLayers = Array.isArray(runtimeStatus?.scene?.layers)
+          ? runtimeStatus.scene.layers
+          : [];
+        const layers =
+          view?.readonly && runtimeLayers.length
+            ? runtimeLayers
+            : Array.isArray(view?.layers)
+              ? view.layers
+              : [];
         const lines = [
-          `视图「${view?.title || viewId}」（${view?.viewType || scene.type || 'map'}，id=${viewId}）`,
+          `视图「${view?.title || viewId}」（${view?.viewType || scene.type || 'map'}，id=${viewId}）${
+            view?.readonly ? `【只读 Portal ${view?.portalItem?.type || '条目'}】` : ''
+          }`,
+          ...(view?.readonly
+            ? [
+                `Portal 条目：${view?.portalItem?.title || view?.title || ''}（${view?.portalItem?.type || ''}，id=${view?.portalItem?.itemId || ''}）`,
+                ...(view?.portalItem?.url ? [`Portal 链接：${view.portalItem.url}`] : []),
+                '只读视图：图层、底图、坐标系和 paint.js 均不可修改；需要编辑请新建可编辑视图后重新加载数据。',
+              ]
+            : []),
           `工作空间：${workspace.rootDir}`,
           `视图目录：${viewDir}`,
           `文件：view.json（元数据）、scene.json（图层/底图）、src/paint.js（样式）、outputs/（输出）`,
@@ -1487,11 +1728,15 @@ export function apply(ctx) {
           lines.push('运行时状态：暂无记录（工作台尚未加载该视图或尚未回传状态）');
         }
         lines.push(
-          `提示：请使用 arcgis_* 工具读写视图，不需要用 shell/glob 查找这些文件；属性值/唯一值用 ${TOOL_NAMES.queryLayer} 查询，不需要读插件源码或 web_fetch。可视化时动态 MapServer 用 ctx.findSublayer(子图层 id/标题) 后 ctx.style(...)，ctx.style 优先传普通 JSON 对象；需要导入 @arcgis/core 类时用 ${TOOL_NAMES.findClass} 查模块路径，不要搜索 node_modules 或 runtime/core.js；标注直接使用 labelingInfo，不要用 geometryEngine 手工计算标注点。调试时用 ctx.log(...) 或 console.log(...) 输出诊断，不需要 throw Error；仅在用户要求出图或需要视觉检查时用 ${TOOL_NAMES.printView}（format: png）生成截图。`
+          view?.readonly
+            ? `只读 Portal 视图不能写入 paint.js、文件、图层、底图或坐标系；可以查看场景快照、切换视图、打印出图。需要编辑时请用 ${TOOL_NAMES.createView} 新建视图后重新加载数据。`
+            : `提示：请使用 arcgis_* 工具读写视图，不需要用 shell/glob 查找这些文件；属性值/唯一值用 ${TOOL_NAMES.queryLayer} 查询，不需要读插件源码或 web_fetch。可视化时动态 MapServer 用 ctx.findSublayer(子图层 id/标题) 后 ctx.style(...)，ctx.style 优先传普通 JSON 对象；需要导入 @arcgis/core 类时用 ${TOOL_NAMES.findClass} 查模块路径，不要搜索 node_modules 或 runtime/core.js；标注直接使用 labelingInfo，不要用 geometryEngine 手工计算标注点。调试时用 ctx.log(...) 或 console.log(...) 输出诊断，不需要 throw Error；仅在用户要求出图或需要视觉检查时用 ${TOOL_NAMES.printView}（format: png）生成截图。`
         );
         return {
           ok: true,
           viewId,
+          readonly: Boolean(view?.readonly),
+          portalItem: view?.portalItem || null,
           workspace: workspace.rootDir,
           viewDir,
           paths,
@@ -1557,6 +1802,7 @@ export function apply(ctx) {
         const viewId = String(args.view_id || state.activeViewId || '');
         const view = viewId ? workspace.getView(viewId) : null;
         if (!view) throw new Error('当前没有可用视图');
+        workspace.assertEditableView(viewId, '移除图层');
         const target = String(args.layer || '').trim();
         if (!target) throw new Error('请提供要移除的图层 id、key、标题或 URL');
         const layers = Array.isArray(view.layers) ? view.layers : [];
@@ -1721,6 +1967,7 @@ export function apply(ctx) {
         const ref = String(args.basemap || 'none').trim();
         const viewId = String(args.view_id || workspace.state().activeViewId || '');
         if (!viewId || !workspace.viewExists(viewId)) throw new Error('当前没有可用视图');
+        workspace.assertEditableView(viewId, '切换底图');
         const labels = args.labels !== false;
         const lower = ref.toLowerCase();
         let basemap = null;
@@ -1843,8 +2090,8 @@ export function apply(ctx) {
                 .map(
                   (view) =>
                     `- [${view.id}] ${view.title}（${view.viewType}，${view.layerCount} 个图层${
-                      view.active ? '，当前视图' : ''
-                    }）`
+                      view.readonly ? `，只读 Portal ${view.portalItem?.type || '条目'}` : ''
+                    }${view.active ? '，当前视图' : ''}）`
                 )
                 .join('\n')}`
             : '当前会话没有视图。',
@@ -2052,6 +2299,7 @@ export function apply(ctx) {
         workspace.init();
         const viewId = String(args.view_id || workspace.state().activeViewId || '');
         if (!viewId || !workspace.viewExists(viewId)) throw new Error('当前没有可用视图');
+        workspace.assertEditableView(viewId, '修改样式');
         const result = workspace.writePaint(viewId, args.code || '');
         viteRuntime.notifyChange(workspace.taskDir(viewId), 'src/paint.js');
         const revision = result.view?.revision || 0;
@@ -2137,6 +2385,7 @@ export function apply(ctx) {
         workspace.init();
         const viewId = String(args.view_id || workspace.state().activeViewId || '');
         if (!viewId || !workspace.viewExists(viewId)) throw new Error('当前没有可用视图');
+        workspace.assertEditableView(viewId, '写入视图文件');
         const filePath = String(args.path || '').trim();
         if (!filePath) throw new Error('path 不能为空');
         const encoding = String(args.encoding || 'utf8').toLowerCase() === 'base64' ? 'base64' : 'utf8';

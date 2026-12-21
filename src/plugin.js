@@ -1245,7 +1245,7 @@ function Workbench({ runtime, sessionId }) {
         syncedSceneRef.current = '';
         setRuntimeGeneration((value) => value + 1);
         setRuntimeError('');
-        reportRuntimeStatus('ready', '', activeRevisionRef.current);
+        reportRuntimeStatus('ready', '', activeRevisionRef.current, [], [], msg.scene || null);
       } else if (msg.type === 'log') {
         const message = String(msg.message || '').trim().slice(0, 1000);
         if (message && !revisionLogsRef.current.includes(message)) {
@@ -1364,6 +1364,14 @@ function Workbench({ runtime, sessionId }) {
     if (syncedKeyRef.current === key) return;
     syncedKeyRef.current = key;
     syncedRevisionRef.current = activeRevision;
+    if (activeView.readonly) {
+      // 只读 Portal Web Map / Web Scene 由 portal-item.json 决定图层与底图，
+      // 不能套用工作空间 scene.json 的同步逻辑。
+      revisionErrorsRef.current = [];
+      revisionLogsRef.current = [];
+      setRuntimeError('');
+      return;
+    }
     const sceneKey = JSON.stringify({
       basemap: activeView.basemap || null,
       layers: activeView.layers || [],
@@ -1546,6 +1554,7 @@ function Workbench({ runtime, sessionId }) {
 
   const activeBasemapInfo = React.useMemo(() => {
     if (!activeView) return '无底图';
+    if (activeView.readonly) return 'Portal 底图（只读）';
     const def = activeView.basemap;
     if (!def || def.id === 'none') return '无底图';
     return def.title || def.id || '底图';
@@ -1637,6 +1646,7 @@ function Workbench({ runtime, sessionId }) {
   };
 
   const openBasemapMenu = async () => {
+    if (activeView?.readonly) return;
     const next = !basemapOpen;
     setBasemapOpen(next);
     if (!next) return;
@@ -1773,6 +1783,13 @@ function Workbench({ runtime, sessionId }) {
               },
             },
             h('span', { className: 'dsh-arcgis-view-tab-name' }, view.title || '未命名视图'),
+            view.readonly
+              ? h(
+                  'span',
+                  { className: 'dsh-arcgis-view-tab-kind', title: '只读 Portal Web Map / Web Scene' },
+                  '只读'
+                )
+              : null,
             is3d
               ? h(
                   'span',
@@ -1809,9 +1826,11 @@ function Workbench({ runtime, sessionId }) {
             {
               type: 'button',
               className: 'dsh-arcgis-btn dsh-arcgis-btn-ghost',
-              title: `底图：${activeBasemapInfo}`,
+              title: activeView?.readonly
+                ? '只读 Portal 视图不能修改底图'
+                : `底图：${activeBasemapInfo}`,
               onClick: openBasemapMenu,
-              disabled: !activeViewId,
+              disabled: !activeViewId || Boolean(activeView?.readonly),
             },
             '底图'
           ),
@@ -1869,7 +1888,7 @@ function Workbench({ runtime, sessionId }) {
         { className: 'dsh-arcgis-map-wrap' },
         activeViewId && runtimeUrl
           ? h('iframe', {
-              key: `${sessionId || ''}:${activeViewId}:${activeSpatialReference}:${frameReload}:${runtimeUrl}`,
+              key: `${sessionId || ''}:${activeViewId}:${activeSpatialReference}:${frameReload}:${runtimeUrl}:${activeView?.readonly ? activeView?.portalItem?.savedAt || activeView?.portalItem?.itemModified || '' : ''}`,
               ref: iframeRef,
               className: 'dsh-arcgis-map-frame',
               title: 'ArcGIS 地图',

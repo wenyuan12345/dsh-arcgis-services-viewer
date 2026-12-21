@@ -15,7 +15,29 @@ import { ViteRuntimeManager } from '../server/vite-runtime.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
-const electronPath = require('electron');
+
+function resolveElectron() {
+  const candidates = [];
+  if (process.env.DSH_ELECTRON_PATH) candidates.push(() => process.env.DSH_ELECTRON_PATH);
+  candidates.push(() => require('electron'));
+  // In the local GeoView + plugin checkout layout, Electron lives in the sibling geoview repo.
+  const sibling = path.resolve(root, '..', 'geoview');
+  if (fs.existsSync(path.join(sibling, 'package.json'))) {
+    const siblingRequire = createRequire(path.join(sibling, 'package.json'));
+    candidates.push(() => siblingRequire('electron'));
+  }
+  for (const candidate of candidates) {
+    try {
+      const resolved = candidate();
+      if (resolved) return resolved;
+    } catch {}
+  }
+  throw new Error(
+    'Electron not found. Install Electron in this package, set DSH_ELECTRON_PATH, or keep the sibling geoview repo next to the plugin.'
+  );
+}
+
+const electronPath = resolveElectron();
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-arcgis-smoke-'));
 const workspaceDir = path.join(tempDir, 'workspace');
 const electronMain = path.join(tempDir, 'main.cjs');
