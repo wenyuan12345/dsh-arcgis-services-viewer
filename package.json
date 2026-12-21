@@ -1,12 +1,12 @@
 {
   "name": "dsh-arcgis-services-viewer",
-  "version": "0.17.6",
+  "version": "0.17.7",
   "type": "module",
   "main": "./index.js",
   "description": "DeepSeek Harness workbench plugin for browsing ArcGIS services, building views, styling layers and printing maps.",
   "repository": {
     "type": "git",
-    "url": "https://github.com/wenyuan12345/dsh-arcgis-services-viewer.git"
+    "url": "git+https://github.com/wenyuan12345/dsh-arcgis-services-viewer.git"
   },
   "homepage": "https://github.com/wenyuan12345/dsh-arcgis-services-viewer#readme",
   "bugs": {
@@ -39,7 +39,8 @@
     "src",
     "server",
     "runtime-template",
-    "README.md"
+    "README.md",
+    "CHANGELOG.md"
   ],
   "dsh": {
     "bundle": {

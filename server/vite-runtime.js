@@ -68,6 +68,27 @@ function resolvePackageRoot(name, fromFile) {
   throw new Error(`无法定位依赖包：${name}`);
 }
 
+const COMMON_ARCGIS_ENTRIES = [
+  '@arcgis/core/Color.js',
+  '@arcgis/core/geometry/geometryEngine.js',
+  '@arcgis/core/layers/support/LabelClass.js',
+  '@arcgis/core/renderers/ClassBreaksRenderer.js',
+  '@arcgis/core/renderers/SimpleRenderer.js',
+  '@arcgis/core/renderers/UniqueValueRenderer.js',
+  '@arcgis/core/symbols/ExtrudeSymbol3DLayer.js',
+  '@arcgis/core/symbols/FillSymbol3DLayer.js',
+  '@arcgis/core/symbols/IconSymbol3DLayer.js',
+  '@arcgis/core/symbols/LineSymbol3D.js',
+  '@arcgis/core/symbols/LineSymbol3DLayer.js',
+  '@arcgis/core/symbols/MeshSymbol3D.js',
+  '@arcgis/core/symbols/PointSymbol3D.js',
+  '@arcgis/core/symbols/PolygonSymbol3D.js',
+  '@arcgis/core/symbols/SimpleFillSymbol.js',
+  '@arcgis/core/symbols/SimpleLineSymbol.js',
+  '@arcgis/core/symbols/SimpleMarkerSymbol.js',
+  '@arcgis/core/symbols/TextSymbol.js',
+];
+
 function scanArcgisEntries(templateDir) {
   const found = new Set();
   const pattern =
@@ -223,7 +244,7 @@ export class ViteRuntimeManager {
     const assetsRoot = path.join(arcgisRoot, 'assets');
     const cacheDir = path.join(this.baseDir, '.vite-cache');
     fs.mkdirSync(cacheDir, { recursive: true });
-    const entries = scanArcgisEntries(this.templateDir);
+    const entries = [...new Set([...scanArcgisEntries(this.templateDir), ...COMMON_ARCGIS_ENTRIES])].sort();
     const port = await findFreePort();
     const manager = this;
     const allow = [

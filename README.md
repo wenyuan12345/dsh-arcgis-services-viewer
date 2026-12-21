@@ -2,6 +2,12 @@
 
 English | [中文](#中文)
 
+## Screenshots / 截图
+
+![ArcGIS workbench in DeepSeek Harness](https://raw.githubusercontent.com/wenyuan12345/dsh-arcgis-services-viewer/main/docs/screenshots/workbench.png)
+
+![Styled map visualization](https://raw.githubusercontent.com/wenyuan12345/dsh-arcgis-services-viewer/main/docs/screenshots/visualization.png)
+
 ## English
 
 A DeepSeek Harness (DSH) plugin that opens a map workbench in the right sidebar, browses Portal / ArcGIS services, lets the Agent visualize map data on request, and supports quick map export.

@@ -980,6 +980,9 @@ test('runtime-template: 使用完整 @arcgis/core 与 Vite HMR', () => {
     'utf8'
   );
   assert.match(viteRuntimeSource, /findNodeModulesDir/);
+  assert.match(viteRuntimeSource, /COMMON_ARCGIS_ENTRIES/);
+  assert.match(viteRuntimeSource, /@arcgis\/core\/renderers\/SimpleRenderer\.js/);
+  assert.match(viteRuntimeSource, /@arcgis\/core\/symbols\/TextSymbol\.js/);
   assert.match(viteRuntimeSource, /'\*\*\/scene\.json'/);
   assert.match(viteRuntimeSource, /'\*\*\/runtime-status\.json'/);
 });
