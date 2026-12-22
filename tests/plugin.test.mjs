@@ -1147,7 +1147,13 @@ test('runtime-template: 使用完整 @arcgis/core 与 Vite HMR', () => {
   assert.match(source, /initial\.kind === 'tianditu'/);
   assert.match(source, /await setBasemap\(initialId, initial\.labels !== false\)/);
   assert.match(source, /currentBasemapId !== desiredBasemapId/);
+  assert.match(source, /async function syncViewCompat\(viewData, \{ forceBasemap = false \} = \{\}\)/);
+  assert.match(source, /basemapMissing/);
+  assert.match(source, /args\.forceBasemap === true/);
   assert.match(source, /ctx\.log|log: \(\.\.\.args\)/);
+  const pluginSource = fs.readFileSync(path.join(ROOT, 'src', 'plugin.js'), 'utf8');
+  assert.match(pluginSource, /pendingBasemapForceRef/);
+  assert.match(pluginSource, /forceBasemap/);
   assert.doesNotMatch(source, /new URL\(`\.\.\/\$\{/);
   assert.doesNotMatch(source, /js\.arcgis\.com/);
   const viteRuntimeSource = fs.readFileSync(

@@ -2,6 +2,12 @@
 
 All notable changes to `dsh-arcgis-services-viewer` are documented in this file.
 
+## 0.18.4
+
+- Force basemap reapplication on the first runtime sync after a view is (re)mounted, such as after closing and reopening the ArcGIS sidebar tab.
+- Reapply basemaps when the live map has no basemap base layers.
+- Force basemap updates triggered by manual basemap selection or label toggles.
+
 ## 0.18.3
 
 - Fix Tianditu basemaps disappearing after reloading a normal view, including when switching back from a read-only Portal view.

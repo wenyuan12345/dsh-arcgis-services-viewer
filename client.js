@@ -1773,6 +1773,8 @@ ${item.stack}` : ""}`
     const syncedKeyRef = React.useRef("");
     const syncedRevisionRef = React.useRef(0);
     const syncedSceneRef = React.useRef("");
+    const syncedBasemapRef = React.useRef("");
+    const pendingBasemapForceRef = React.useRef(false);
     const pendingHmrErrorRef = React.useRef(null);
     const activeViewIdRef = React.useRef("");
     const activeRevisionRef = React.useRef(0);
@@ -1908,6 +1910,8 @@ ${item.stack}` : ""}`
       syncedKeyRef.current = "";
       syncedRevisionRef.current = 0;
       syncedSceneRef.current = "";
+      syncedBasemapRef.current = "";
+      pendingBasemapForceRef.current = false;
       pendingHmrErrorRef.current = null;
       revisionErrorsRef.current = [];
       revisionLogsRef.current = [];
@@ -1928,6 +1932,7 @@ ${item.stack}` : ""}`
           setFrameReady(true);
           syncedKeyRef.current = "";
           syncedSceneRef.current = "";
+          syncedBasemapRef.current = "";
           setRuntimeGeneration((value) => value + 1);
           setRuntimeError("");
           reportRuntimeStatus("ready", "", activeRevisionRef.current, [], [], msg.scene || null);
@@ -2048,12 +2053,18 @@ ${item.stack}` : ""}`
         setRuntimeError("");
         return;
       }
+      const basemapJson = JSON.stringify(activeView.basemap || null);
       const sceneKey = JSON.stringify({
         basemap: activeView.basemap || null,
         layers: activeView.layers || []
       });
+      const firstSync = !syncedSceneRef.current;
       const sceneChanged = syncedSceneRef.current !== sceneKey;
+      const basemapChanged = syncedBasemapRef.current !== basemapJson;
+      const forceBasemap = firstSync || basemapChanged || pendingBasemapForceRef.current;
+      pendingBasemapForceRef.current = false;
       syncedSceneRef.current = sceneKey;
+      syncedBasemapRef.current = basemapJson;
       const pendingHmr = pendingHmrErrorRef.current;
       if (pendingHmr && Date.now() - pendingHmr.at < 15e3) {
         pendingHmrErrorRef.current = null;
@@ -2068,8 +2079,12 @@ ${item.stack}` : ""}`
       setRuntimeError("");
       (async () => {
         try {
-          if (sceneChanged) {
-            const syncResult = await sendCommand("syncView", { view: activeView }, 6e4);
+          if (sceneChanged || forceBasemap) {
+            const syncResult = await sendCommand(
+              "syncView",
+              { view: activeView, forceBasemap },
+              6e4
+            );
             const layerErrors = normalizeRuntimeErrors(
               (syncResult?.errors || []).map((item) => ({
                 key: item.key,
@@ -2276,6 +2291,7 @@ ${item.stack}` : ""}`
           method: "POST",
           body: JSON.stringify({ id: option.id, labels: basemapLabels })
         });
+        pendingBasemapForceRef.current = true;
         refresh();
         setLastMessage(
           res?.rebuilt ? `\u5DF2\u5207\u6362\u5E95\u56FE\uFF1A${option.title || option.id}\uFF0C\u89C6\u56FE\u5750\u6807\u7CFB\u5DF2\u8C03\u6574\u4E3A EPSG:${res.spatialReference}` : `\u5DF2\u5207\u6362\u5E95\u56FE\uFF1A${option.title || option.id}`
@@ -2291,6 +2307,7 @@ ${item.stack}` : ""}`
           method: "POST",
           body: JSON.stringify({ basemap: { ...activeBasemapDef, labels: Boolean(visible) } })
         });
+        pendingBasemapForceRef.current = true;
         refresh();
         setLastMessage(visible ? "\u5DF2\u663E\u793A\u5E95\u56FE\u6807\u6CE8" : "\u5DF2\u9690\u85CF\u5E95\u56FE\u6807\u6CE8");
       } catch (err) {
@@ -2350,6 +2367,8 @@ ${item.stack}` : ""}`
       setFrameReady(false);
       syncedKeyRef.current = "";
       syncedSceneRef.current = "";
+      syncedBasemapRef.current = "";
+      pendingBasemapForceRef.current = false;
       pendingHmrErrorRef.current = null;
       revisionErrorsRef.current = [];
       revisionLogsRef.current = [];

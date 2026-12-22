@@ -2301,7 +2301,7 @@ async function applyView(args = {}) {
   return getState();
 }
 
-async function syncViewCompat(viewData) {
+async function syncViewCompat(viewData, { forceBasemap = false } = {}) {
   if (!viewData) return getState();
   if (READONLY_PORTAL_ITEM) return { ...getState(), skipped: 'readonly-portal-item', errors: [] };
   const errors = [];
@@ -2314,7 +2314,14 @@ async function syncViewCompat(viewData) {
       : isPortalDef
         ? 'portal'
         : String(def.id || 'none');
-  if (nextBasemap !== lastPluginBasemapJson || currentBasemapId !== desiredBasemapId) {
+  const basemapMissing =
+    desiredBasemapId !== 'none' && (!map.basemap || !(map.basemap.baseLayers?.length > 0));
+  if (
+    forceBasemap ||
+    basemapMissing ||
+    nextBasemap !== lastPluginBasemapJson ||
+    currentBasemapId !== desiredBasemapId
+  ) {
     try {
       if (!def || def.kind === 'none' || def.id === 'none') {
         await setBasemap('none', false);
@@ -2353,7 +2360,7 @@ async function handleCommand(cmd, args = {}) {
     case 'syncLayers':
       return syncLayers(args);
     case 'syncView':
-      return syncViewCompat(args.view);
+      return syncViewCompat(args.view, { forceBasemap: args.forceBasemap === true });
     case 'reloadPaint':
       await applyNow(activeModule);
       return { ok: true };

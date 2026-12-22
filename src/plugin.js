@@ -1090,6 +1090,8 @@ function Workbench({ runtime, sessionId }) {
   const syncedKeyRef = React.useRef('');
   const syncedRevisionRef = React.useRef(0);
   const syncedSceneRef = React.useRef('');
+  const syncedBasemapRef = React.useRef('');
+  const pendingBasemapForceRef = React.useRef(false);
   const pendingHmrErrorRef = React.useRef(null);
   const activeViewIdRef = React.useRef('');
   const activeRevisionRef = React.useRef(0);
@@ -1243,6 +1245,8 @@ function Workbench({ runtime, sessionId }) {
     syncedKeyRef.current = '';
     syncedRevisionRef.current = 0;
     syncedSceneRef.current = '';
+    syncedBasemapRef.current = '';
+    pendingBasemapForceRef.current = false;
     pendingHmrErrorRef.current = null;
     revisionErrorsRef.current = [];
     revisionLogsRef.current = [];
@@ -1264,6 +1268,7 @@ function Workbench({ runtime, sessionId }) {
         setFrameReady(true);
         syncedKeyRef.current = '';
         syncedSceneRef.current = '';
+        syncedBasemapRef.current = '';
         setRuntimeGeneration((value) => value + 1);
         setRuntimeError('');
         reportRuntimeStatus('ready', '', activeRevisionRef.current, [], [], msg.scene || null);
@@ -1393,12 +1398,19 @@ function Workbench({ runtime, sessionId }) {
       setRuntimeError('');
       return;
     }
+    const basemapJson = JSON.stringify(activeView.basemap || null);
     const sceneKey = JSON.stringify({
       basemap: activeView.basemap || null,
       layers: activeView.layers || [],
     });
+    const firstSync = !syncedSceneRef.current;
     const sceneChanged = syncedSceneRef.current !== sceneKey;
+    const basemapChanged = syncedBasemapRef.current !== basemapJson;
+    const forceBasemap =
+      firstSync || basemapChanged || pendingBasemapForceRef.current;
+    pendingBasemapForceRef.current = false;
     syncedSceneRef.current = sceneKey;
+    syncedBasemapRef.current = basemapJson;
     const pendingHmr = pendingHmrErrorRef.current;
     if (pendingHmr && Date.now() - pendingHmr.at < 15000) {
       pendingHmrErrorRef.current = null;
@@ -1413,8 +1425,12 @@ function Workbench({ runtime, sessionId }) {
     setRuntimeError('');
     (async () => {
       try {
-        if (sceneChanged) {
-          const syncResult = await sendCommand('syncView', { view: activeView }, 60000);
+        if (sceneChanged || forceBasemap) {
+          const syncResult = await sendCommand(
+            'syncView',
+            { view: activeView, forceBasemap },
+            60000
+          );
           const layerErrors = normalizeRuntimeErrors(
             (syncResult?.errors || []).map((item) => ({
               key: item.key,
@@ -1641,6 +1657,7 @@ function Workbench({ runtime, sessionId }) {
         method: 'POST',
         body: JSON.stringify({ id: option.id, labels: basemapLabels }),
       });
+      pendingBasemapForceRef.current = true;
       refresh();
       setLastMessage(
         res?.rebuilt
@@ -1659,6 +1676,7 @@ function Workbench({ runtime, sessionId }) {
         method: 'POST',
         body: JSON.stringify({ basemap: { ...activeBasemapDef, labels: Boolean(visible) } }),
       });
+      pendingBasemapForceRef.current = true;
       refresh();
       setLastMessage(visible ? '已显示底图标注' : '已隐藏底图标注');
     } catch (err) {
@@ -1727,6 +1745,8 @@ function Workbench({ runtime, sessionId }) {
     setFrameReady(false);
     syncedKeyRef.current = '';
     syncedSceneRef.current = '';
+    syncedBasemapRef.current = '';
+    pendingBasemapForceRef.current = false;
     pendingHmrErrorRef.current = null;
     revisionErrorsRef.current = [];
     revisionLogsRef.current = [];
