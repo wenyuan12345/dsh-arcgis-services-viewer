@@ -840,9 +840,16 @@ test('api: health / state / 添加图层 / Vite 运行时模板', async () => {
   const handler = createApiHandler({ workspace, viteRuntime: fakeViteRuntime });
   const mock = await startServer(handler);
   try {
+    const packageVersion = JSON.parse(
+      fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')
+    ).version;
     const health = await fetch(`${mock.base}${API_PREFIX}/health`).then((res) => res.json());
     assert.equal(health.ok, true);
     assert.equal(health.plugin, PLUGIN_NAME);
+    assert.equal(health.version, packageVersion);
+    const configResponse = await fetch(`${mock.base}${API_PREFIX}/config`).then((res) => res.json());
+    assert.equal(configResponse.ok, true);
+    assert.equal(configResponse.version, packageVersion);
 
     const state = await fetch(`${mock.base}${API_PREFIX}/state`).then((res) => res.json());
     assert.equal(state.ok, true);
@@ -1206,6 +1213,10 @@ test('client: client.js 注册正确的模块 id 和 slots', async () => {
   const clientFile = path.join(ROOT, 'client.js');
   assert.equal(fs.existsSync(clientFile), true, '请先运行 npm run build 生成 client.js');
   const source = fs.readFileSync(clientFile, 'utf8');
+  assert.match(source, /pluginVersion/);
+  assert.match(source, /setPluginVersion\(String\(cfg\.version/);
+  const pluginSource = fs.readFileSync(path.join(ROOT, 'src', 'plugin.js'), 'utf8');
+  assert.match(pluginSource, /插件版本/);
   let captured = null;
   const sandbox = {
     window: {

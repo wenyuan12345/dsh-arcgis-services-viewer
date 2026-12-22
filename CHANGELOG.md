@@ -2,6 +2,11 @@
 
 All notable changes to `dsh-arcgis-services-viewer` are documented in this file.
 
+## 0.18.2
+
+- Show the current plugin version in the global settings page.
+- Expose the plugin version from `/health` and `/config` API responses, read from `package.json`.
+
 ## 0.18.1
 
 - Expand the bilingual README with a categorized list of supported ArcGIS, OGC, data-source and Portal item types.

@@ -1,6 +1,6 @@
 {
   "name": "dsh-arcgis-services-viewer",
-  "version": "0.18.1",
+  "version": "0.18.2",
   "type": "module",
   "main": "./index.js",
   "description": "DeepSeek Harness workbench plugin for browsing ArcGIS services, building views, styling layers and printing maps.",

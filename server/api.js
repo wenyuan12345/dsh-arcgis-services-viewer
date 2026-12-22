@@ -29,6 +29,18 @@ import {
 } from './portal-service.js';
 
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
+
+function readPluginVersion() {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+    return String(pkg.version || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+export const PLUGIN_VERSION = readPluginVersion();
+
 const CONTENT_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -175,6 +187,7 @@ export function createApiHandler({
         sendJson(res, 200, {
           ok: true,
           plugin: 'dsh-arcgis-services-viewer',
+          version: PLUGIN_VERSION,
           workspace: workspace.rootDir,
           activeViewId: workspace.state().activeViewId,
           config: pluginConfig.publicConfig(),
@@ -204,7 +217,11 @@ export function createApiHandler({
       }
 
       if (req.method === 'GET' && route === '/config') {
-        sendJson(res, 200, { ok: true, config: pluginConfig.publicConfig() });
+        sendJson(res, 200, {
+          ok: true,
+          version: PLUGIN_VERSION,
+          config: pluginConfig.publicConfig(),
+        });
         return;
       }
 

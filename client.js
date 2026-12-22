@@ -1145,6 +1145,7 @@ ${item.stack}` : ""}`
   }
   function SettingsPanel({ onChanged }) {
     const [config, setConfig] = React.useState(null);
+    const [pluginVersion, setPluginVersion] = React.useState("");
     const [basemaps, setBasemaps] = React.useState(BASEMAP_FALLBACKS);
     const [status, setStatus] = React.useState("");
     const [portalFormOpen, setPortalFormOpen] = React.useState(false);
@@ -1171,6 +1172,7 @@ ${item.stack}` : ""}`
         ]);
         const next = cfg.config;
         setConfig(next);
+        setPluginVersion(String(cfg.version || "").trim());
         if (bm?.basemaps?.length) setBasemaps(bm.basemaps);
         setViewerForm({
           defaultBasemap: next?.viewer?.defaultBasemap || "none",
@@ -1356,6 +1358,25 @@ ${item.stack}` : ""}`
         { className: "dsh-arcgis-settings-status", "data-error": String(/失败/.test(status)) },
         status
       ) : null,
+      h(
+        "div",
+        { className: "dsh-arcgis-card" },
+        h(
+          "div",
+          { className: "dsh-arcgis-card-head" },
+          h("div", { className: "dsh-arcgis-card-title" }, "\u63D2\u4EF6\u7248\u672C"),
+          h(
+            "span",
+            { className: "dsh-arcgis-muted" },
+            pluginVersion ? `v${pluginVersion}` : "\u672A\u77E5"
+          )
+        ),
+        h(
+          "div",
+          { className: "dsh-arcgis-muted" },
+          "\u5F53\u524D\u5B89\u88C5\u7684 ArcGIS \u670D\u52A1\u67E5\u770B\u5668\u7248\u672C\uFF1B\u5347\u7EA7\u5E76\u91CD\u542F\u540E\u4F1A\u5728\u8FD9\u91CC\u663E\u793A\u65B0\u7248\u672C\u3002"
+        )
+      ),
       h(
         "div",
         { className: "dsh-arcgis-card" },

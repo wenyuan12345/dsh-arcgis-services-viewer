@@ -385,6 +385,7 @@ function PrintDialog({ view, onClose, onSubmit, sessionId = '' }) {
 
 function SettingsPanel({ onChanged }) {
   const [config, setConfig] = React.useState(null);
+  const [pluginVersion, setPluginVersion] = React.useState('');
   const [basemaps, setBasemaps] = React.useState(BASEMAP_FALLBACKS);
   const [status, setStatus] = React.useState('');
   const [portalFormOpen, setPortalFormOpen] = React.useState(false);
@@ -412,6 +413,7 @@ function SettingsPanel({ onChanged }) {
       ]);
       const next = cfg.config;
       setConfig(next);
+      setPluginVersion(String(cfg.version || '').trim());
       if (bm?.basemaps?.length) setBasemaps(bm.basemaps);
       setViewerForm({
         defaultBasemap: next?.viewer?.defaultBasemap || 'none',
@@ -633,6 +635,25 @@ function SettingsPanel({ onChanged }) {
           status
         )
       : null,
+    h(
+      'div',
+      { className: 'dsh-arcgis-card' },
+      h(
+        'div',
+        { className: 'dsh-arcgis-card-head' },
+        h('div', { className: 'dsh-arcgis-card-title' }, '插件版本'),
+        h(
+          'span',
+          { className: 'dsh-arcgis-muted' },
+          pluginVersion ? `v${pluginVersion}` : '未知'
+        )
+      ),
+      h(
+        'div',
+        { className: 'dsh-arcgis-muted' },
+        '当前安装的 ArcGIS 服务查看器版本；升级并重启后会在这里显示新版本。'
+      )
+    ),
     h(
       'div',
       { className: 'dsh-arcgis-card' },
