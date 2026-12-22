@@ -4,9 +4,9 @@ English | [中文](#中文)
 
 ## Screenshots / 截图
 
-![ArcGIS workbench in DeepSeek Harness](https://raw.githubusercontent.com/wenyuan12345/dsh-arcgis-services-viewer/main/docs/screenshots/workbench.png)
+![Loading a Portal service into the ArcGIS workbench](https://raw.githubusercontent.com/wenyuan12345/dsh-arcgis-services-viewer/main/docs/screenshots/start.png)
 
-![Styled map visualization in conversation](https://raw.githubusercontent.com/wenyuan12345/dsh-arcgis-services-viewer/main/docs/screenshots/keshihua.png)
+![Styled map visualization in conversation](https://raw.githubusercontent.com/wenyuan12345/dsh-arcgis-services-viewer/main/docs/screenshots/ksh.png)
 
 ![3D scene service view](https://raw.githubusercontent.com/wenyuan12345/dsh-arcgis-services-viewer/main/docs/screenshots/qx.png)
 
