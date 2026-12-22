@@ -1144,6 +1144,9 @@ test('runtime-template: 使用完整 @arcgis/core 与 Vite HMR', () => {
   assert.match(source, /只读 Portal 视图不能修改图层/);
   assert.match(source, /只读 Portal 视图不能修改底图/);
   assert.match(source, /skipped: 'readonly-portal-item', errors: \[\]/);
+  assert.match(source, /initial\.kind === 'tianditu'/);
+  assert.match(source, /await setBasemap\(initialId, initial\.labels !== false\)/);
+  assert.match(source, /currentBasemapId !== desiredBasemapId/);
   assert.match(source, /ctx\.log|log: \(\.\.\.args\)/);
   assert.doesNotMatch(source, /new URL\(`\.\.\/\$\{/);
   assert.doesNotMatch(source, /js\.arcgis\.com/);

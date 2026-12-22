@@ -574,6 +574,16 @@ async function setBasemap(id, labels = true, portalDef = null) {
   return currentBasemapId;
 }
 
+// 普通视图的 scene.json 可能保存了天地图底图；启动时立即应用，避免被
+// view.when 中的“默认无底图”覆盖后，syncView 又误判底图未变化而跳过。
+if (!globalThis.__GEOVIEW_EXPORT_BUILD__ && !READONLY_PORTAL_ITEM && INITIAL_SCENE?.basemap) {
+  const initial = INITIAL_SCENE.basemap;
+  const initialId = String(initial.id || '');
+  if (initial.kind === 'tianditu' || initialId.startsWith('tianditu-')) {
+    await setBasemap(initialId, initial.labels !== false);
+  }
+}
+
 // 设置页修改天地图 Token 后无需整页重载：重新拉取配置并重建当前天地图底图。
 async function refreshViewerConfig() {
   let cfg = null;
@@ -2296,12 +2306,19 @@ async function syncViewCompat(viewData) {
   if (READONLY_PORTAL_ITEM) return { ...getState(), skipped: 'readonly-portal-item', errors: [] };
   const errors = [];
   const nextBasemap = JSON.stringify(viewData.basemap || null);
-  if (nextBasemap !== lastPluginBasemapJson) {
+  const def = viewData.basemap;
+  const isPortalDef = Boolean(def && def.kind === 'portal' && Array.isArray(def.baseMapLayers));
+  const desiredBasemapId =
+    !def || def.kind === 'none' || def.id === 'none'
+      ? 'none'
+      : isPortalDef
+        ? 'portal'
+        : String(def.id || 'none');
+  if (nextBasemap !== lastPluginBasemapJson || currentBasemapId !== desiredBasemapId) {
     try {
-      const def = viewData.basemap;
       if (!def || def.kind === 'none' || def.id === 'none') {
         await setBasemap('none', false);
-      } else if (def.kind === 'portal' && Array.isArray(def.baseMapLayers)) {
+      } else if (isPortalDef) {
         await setBasemap('portal', def.labels !== false, def);
       } else {
         await setBasemap(def.id, def.labels !== false);

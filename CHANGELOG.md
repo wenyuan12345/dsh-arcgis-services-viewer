@@ -2,6 +2,11 @@
 
 All notable changes to `dsh-arcgis-services-viewer` are documented in this file.
 
+## 0.18.3
+
+- Fix Tianditu basemaps disappearing after reloading a normal view, including when switching back from a read-only Portal view.
+- Apply persisted Tianditu basemaps during runtime startup and reapply basemaps when the live runtime basemap is out of sync.
+
 ## 0.18.2
 
 - Show the current plugin version in the global settings page.
