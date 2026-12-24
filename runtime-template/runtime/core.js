@@ -13,6 +13,8 @@ import PrintTemplate from '@arcgis/core/rest/support/PrintTemplate.js';
 import PrintParameters from '@arcgis/core/rest/support/PrintParameters.js';
 
 import * as userModule from '../src/paint.js';
+import { createPortalAuthManager } from './portal-auth.js';
+import { createCommandGate } from './command-gate.js';
 
 // 导出单页时由页面注入 __GEOVIEW_EXPORT__，不依赖工作空间文件和外层窗口。
 const EXPORT = globalThis.__GEOVIEW_EXPORT__ || null;
@@ -20,6 +22,13 @@ const PLUGIN_PARAMS = new URLSearchParams(location.search);
 const PLUGIN_VIEW_ID = PLUGIN_PARAMS.get('viewId') || '';
 const PLUGIN_SESSION_ID = PLUGIN_PARAMS.get('sessionId') || '';
 const PLUGIN_API_PREFIX = '/api/dsh-arcgis-services-viewer';
+const COMMAND_GATE = createCommandGate({
+  embedded: Boolean(window.parent && window.parent !== window),
+  token: PLUGIN_PARAMS.get('cmdToken') || '',
+  parentOrigin: PLUGIN_PARAMS.get('parentOrigin') || '',
+  selfWindow: window,
+  parentWindow: window.parent,
+});
 
 // 用什么拿什么：视图类和图层类都按实际需要动态加载。
 // 静态的 import() 说明符能让 Vite 预构建扫描到，不会在第一次使用时触发重载。
@@ -146,49 +155,11 @@ const VIEWER_CONFIG = globalThis.__GEOVIEW_EXPORT_BUILD__
 // 3D 场景图层通常带 Portal item，SDK 会额外读取门户项目；把活动 Portal 的
 // token 注入到同源请求，避免在 iframe 里弹登录框，也让 3D 服务请求带认证。
 // 导出页面不携带任何凭据：私有图层由使用者在浏览器里自行登录或无法访问。
-let portalAuthToken = '';
-const portalAuthHosts = new Set();
+const portalAuth = createPortalAuthManager({ esriConfig, IdentityManager });
 
 function applyPortalAuth(auth) {
   if (globalThis.__GEOVIEW_EXPORT_BUILD__) return false;
-  if (!auth?.url || !auth?.token) {
-    portalAuthToken = '';
-    try {
-      esriConfig.portalUrl = 'https://www.arcgis.com';
-    } catch {
-      /* ignore */
-    }
-    return false;
-  }
-  const portalUrl = String(auth.url).replace(/\/+$/, '');
-  const token = String(auth.token);
-  if (!portalUrl || !token) return false;
-  portalAuthToken = token;
-  esriConfig.portalUrl = portalUrl;
-  IdentityManager.registerToken({ server: portalUrl, token });
-  IdentityManager.registerToken({ server: `${portalUrl}/sharing/rest`, token });
-  try {
-    const origin = new URL(portalUrl).origin;
-    IdentityManager.registerToken({ server: `${origin}/server/rest/services`, token });
-    const host = new URL(portalUrl).host.toLowerCase();
-    if (!portalAuthHosts.has(host)) {
-      portalAuthHosts.add(host);
-      const hostPattern = host.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      esriConfig.request.interceptors.push({
-        urls: new RegExp(hostPattern),
-        before: (params) => {
-          if (!portalAuthToken) return;
-          params.requestOptions.query = {
-            ...(params.requestOptions.query || {}),
-            token: portalAuthToken,
-          };
-        },
-      });
-    }
-  } catch {
-    /* Portal 地址不合法时只保留已注册的 token */
-  }
-  return true;
+  return portalAuth.apply(auth);
 }
 
 async function refreshPortalAuth() {
@@ -339,9 +310,7 @@ if (!globalThis.__GEOVIEW_EXPORT_BUILD__) {
 // ---------- 底图 ----------
 // 天地图经纬度切片（TILEMATRIXSET=c，4490）与视图的空间参考一致：
 // 换底图不需要重投影，也不会改动 view.extent。
-const DEFAULT_TIANDITU_KEY = '92e35665230f386808adcc605caf9f72';
-let TIANDITU_KEY =
-  String(VIEWER_CONFIG?.tiandituToken || '').trim() || DEFAULT_TIANDITU_KEY;
+let TIANDITU_KEY = String(VIEWER_CONFIG?.tiandituToken || '').trim();
 const TIANDITU_MAX_LEVEL = 18;
 const TIANDITU_SUBDOMAINS = ['t0', 't1', 't2', 't3', 't4', 't5', 't6', 't7'];
 
@@ -599,7 +568,7 @@ async function refreshViewerConfig() {
     }
   }
   const token = String(cfg?.tiandituToken || '').trim();
-  TIANDITU_KEY = token || DEFAULT_TIANDITU_KEY;
+  TIANDITU_KEY = token;
   if (currentBasemapId && String(currentBasemapId).startsWith('tianditu-')) {
     await setBasemap(currentBasemapId, currentBasemapLabels);
   }
@@ -620,8 +589,16 @@ function setGround(def) {
 
 // ---------- 与外壳通信 ----------
 function post(message) {
-  if (window.parent && window.parent !== window) {
-    window.parent.postMessage({ source: 'dsh-arcgis-scene', ...message }, '*');
+  if (COMMAND_GATE.embedded) {
+    if (!COMMAND_GATE.canPost()) return;
+    try {
+      window.parent.postMessage(
+        { source: 'dsh-arcgis-scene', ...message },
+        COMMAND_GATE.targetOrigin()
+      );
+    } catch {
+      /* parent unreachable or invalid target origin */
+    }
     return;
   }
   // 导出为单页时没有外壳，页面通过 DOM 事件接收 ready / error 并更新状态条。
@@ -1791,6 +1768,8 @@ function removeLayer({ key, url, title } = {}) {
 }
 
 // 按 scene.json 对账：scene 里没有的图层移除，存在的图层整层重建。
+const LAYER_SYNC_CONCURRENCY = 4;
+
 async function syncLayers({ layers = [] } = {}) {
   const desired = [];
   for (const spec of Array.isArray(layers) ? layers : []) {
@@ -1814,16 +1793,52 @@ async function syncLayers({ layers = [] } = {}) {
     if (key) layerKeys.delete(key);
   }
 
-  const errors = [];
-  for (const spec of desired) {
-    try {
-      await addLayer(spec, { reapply: false });
-    } catch (err) {
-      errors.push(`${spec.title || spec.url}：${err?.message || err}`);
+  // 图层加载是网络瓶颈：受限并发加载，全部完成后再按 scene.json 顺序重排，
+  // 并只对最后一个需要定位的图层执行一次缩放，避免并发 goTo 互相覆盖。
+  const errors = new Array(desired.length).fill('');
+  let nextIndex = 0;
+  const worker = async () => {
+    while (nextIndex < desired.length) {
+      const index = nextIndex;
+      nextIndex += 1;
+      const spec = desired[index];
+      try {
+        await addLayer({ ...spec, zoom: false }, { reapply: false });
+      } catch (err) {
+        errors[index] = `${spec.title || spec.url}：${err?.message || err}`;
+      }
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(LAYER_SYNC_CONCURRENCY, desired.length) }, () => worker())
+  );
+
+  if (desired.length && typeof map.reorder === 'function') {
+    const ordered = [];
+    for (const spec of desired) {
+      const layer = layerKeys.get(spec.key);
+      if (layer) ordered.push(layer);
+    }
+    for (let index = 0; index < ordered.length; index += 1) {
+      try {
+        map.reorder(ordered[index], index);
+      } catch {
+        /* keep current order when reorder is unsupported */
+      }
     }
   }
+  for (let index = desired.length - 1; index >= 0; index -= 1) {
+    const spec = desired[index];
+    if (spec.zoom === false) continue;
+    const layer = layerKeys.get(spec.key);
+    if (!layer) continue;
+    zoomToLayerExtent(layer, layerKind(layer), spec.initialExtent).catch(() => {});
+    break;
+  }
+
   await applyNow(activeModule);
-  if (errors.length) throw new Error(`场景同步失败：${errors.join('；')}`);
+  const failed = errors.filter(Boolean);
+  if (failed.length) throw new Error(`场景同步失败：${failed.join('；')}`);
   return getState();
 }
 
@@ -1836,11 +1851,11 @@ function swapBasemapToken(value, basemapToken) {
   if (typeof value !== 'string' || !basemapToken) {
     return value;
   }
-  if (value.includes(TIANDITU_KEY)) {
+  if (TIANDITU_KEY && value.includes(TIANDITU_KEY)) {
     return value.split(TIANDITU_KEY).join(basemapToken);
   }
   if (basemapToken === TIANDITU_KEY) return value;
-  return value.split(DEFAULT_TIANDITU_KEY).join(basemapToken);
+  return value;
 }
 
 function rewritePrintUrls(value, localHost) {
@@ -2478,6 +2493,7 @@ if (!globalThis.__GEOVIEW_EXPORT_BUILD__) {
   window.addEventListener('message', async (event) => {
     const msg = event.data;
     if (!msg || msg.source !== 'dsh-arcgis-shell' || msg.type !== 'cmd') return;
+    if (!COMMAND_GATE.isAllowed(event, msg)) return;
 
     try {
       const data = await handleCommand(msg.cmd, msg.args);

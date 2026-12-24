@@ -197,6 +197,22 @@ function formatAttributes(attributes) {
   return text.length > 500 ? `${text.slice(0, 500)}…` : text;
 }
 
+async function mapWithConcurrency(items, limit, mapper) {
+  const results = new Array(items.length);
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < items.length) {
+      const index = cursor;
+      cursor += 1;
+      results[index] = await mapper(items[index], index);
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, () => worker())
+  );
+  return results;
+}
+
 export async function queryLayerAttributes(config, view, options = {}) {
   const layer = findLayer(view, options.layer);
   const { queryUrl, sublayer } = resolveTarget(layer, options.sublayer);
@@ -211,29 +227,6 @@ export async function queryLayerAttributes(config, view, options = {}) {
       ? targetFields.join(',')
       : '*';
 
-  let count = null;
-  try {
-    const countData = await queryRest(config, layer.url, queryUrl, {
-      where,
-      returnCountOnly: true,
-    });
-    count = Number(countData?.count);
-    if (!Number.isFinite(count)) count = null;
-  } catch (err) {
-    if (authError(err)) throw err;
-  }
-
-  const sampleData = await queryRest(config, layer.url, queryUrl, {
-    where,
-    outFields,
-    returnGeometry: false,
-    resultRecordCount: limit,
-  });
-  const rawFeatures = Array.isArray(sampleData?.features) ? sampleData.features : [];
-  const features = rawFeatures.slice(0, limit).map((feature) => ({
-    attributes: feature?.attributes && typeof feature.attributes === 'object' ? feature.attributes : {},
-  }));
-
   const requestedUniqueFields = normalizeList(options.unique_fields);
   const fieldTypes = fieldTypesOf(layer, sublayer);
   const autoStringFields = targetFields
@@ -244,9 +237,30 @@ export async function queryLayerAttributes(config, view, options = {}) {
     })
     .slice(0, 5);
   const uniqueFields = requestedUniqueFields.length ? requestedUniqueFields : autoStringFields;
-  const uniqueValues = {};
-  const uniqueTruncated = {};
-  for (const field of uniqueFields) {
+
+  // Count, sample and distinct-value queries are independent; run them in
+  // parallel (bounded to 5 distinct queries at once, covering the default
+  // five auto-detected string fields in one round) instead of stacking round
+  // trips one after another.
+  const countTask = queryRest(config, layer.url, queryUrl, {
+    where,
+    returnCountOnly: true,
+  })
+    .then((data) => {
+      const value = Number(data?.count);
+      return Number.isFinite(value) ? value : null;
+    })
+    .catch((err) => {
+      if (authError(err)) throw err;
+      return null;
+    });
+  const sampleTask = queryRest(config, layer.url, queryUrl, {
+    where,
+    outFields,
+    returnGeometry: false,
+    resultRecordCount: limit,
+  });
+  const uniqueTask = mapWithConcurrency(uniqueFields, 5, async (field) => {
     try {
       const distinct = await queryRest(config, layer.url, queryUrl, {
         where,
@@ -262,18 +276,53 @@ export async function queryLayerAttributes(config, view, options = {}) {
         if (value === null || value === undefined) continue;
         if (!values.includes(value)) values.push(value);
       }
-      uniqueValues[field] = values.slice(0, 200);
-      if (distinct?.exceededTransferLimit || values.length > 200) uniqueTruncated[field] = true;
-    } catch (err) {
-      if (authError(err)) throw err;
-      const values = [];
-      for (const feature of features) {
-        const value = feature.attributes?.[field];
-        if (value === null || value === undefined) continue;
-        if (!values.includes(value)) values.push(value);
-      }
-      uniqueValues[field] = values.slice(0, 200);
+      return {
+        field,
+        values: values.slice(0, 200),
+        truncated: Boolean(distinct?.exceededTransferLimit || values.length > 200),
+        error: null,
+      };
+    } catch (error) {
+      return { field, values: [], truncated: false, error };
     }
+  });
+  const [countSettled, sampleSettled, uniqueResults] = await Promise.all([
+    countTask.then(
+      (value) => ({ value, error: null }),
+      (error) => ({ value: null, error })
+    ),
+    sampleTask.then(
+      (value) => ({ value, error: null }),
+      (error) => ({ value: null, error })
+    ),
+    uniqueTask,
+  ]);
+  if (sampleSettled.error) throw sampleSettled.error;
+  if (countSettled.error) throw countSettled.error;
+  const count = countSettled.value;
+  const sampleData = sampleSettled.value;
+  const rawFeatures = Array.isArray(sampleData?.features) ? sampleData.features : [];
+  const features = rawFeatures.slice(0, limit).map((feature) => ({
+    attributes: feature?.attributes && typeof feature.attributes === 'object' ? feature.attributes : {},
+  }));
+
+  const uniqueValues = {};
+  const uniqueTruncated = {};
+  for (const result of uniqueResults) {
+    const field = result.field;
+    if (!result.error) {
+      uniqueValues[field] = result.values;
+      if (result.truncated) uniqueTruncated[field] = true;
+      continue;
+    }
+    if (authError(result.error)) throw result.error;
+    const values = [];
+    for (const feature of features) {
+      const value = feature.attributes?.[field];
+      if (value === null || value === undefined) continue;
+      if (!values.includes(value)) values.push(value);
+    }
+    uniqueValues[field] = values.slice(0, 200);
   }
 
   const id = sublayer?.sublayerId ?? sublayer?.id ?? null;

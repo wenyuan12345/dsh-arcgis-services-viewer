@@ -54,6 +54,13 @@ export function defaultBasemapForNewView(viewer = {}) {
   return basemapDefinition(id, { labels: viewer.defaultLabels !== false });
 }
 
+// Resolve the token the browser runtime should actually use: a user-provided
+// token always wins, otherwise fall back to the built-in one.
+export function resolvedTiandituToken(viewer = {}) {
+  const custom = String(viewer?.tiandituToken || '').trim();
+  return custom || DEFAULT_TIANDITU_KEY;
+}
+
 function nowIso() {
   return new Date().toISOString();
 }
@@ -72,8 +79,11 @@ export function normalizePortalUrl(value) {
 function normalizeViewer(raw = {}) {
   const user = raw && typeof raw === 'object' ? raw : {};
   const basemap = String(user.defaultBasemap || 'none').trim();
+  const customToken = String(user.tiandituToken ?? '').trim();
   return {
-    tiandituToken: String(user.tiandituToken ?? '').trim() || DEFAULT_TIANDITU_KEY,
+    // Only persist a custom token; empty (or the legacy value equal to the
+    // built-in default) means "use the built-in default".
+    tiandituToken: customToken === DEFAULT_TIANDITU_KEY ? '' : customToken,
     defaultBasemap: VIEWER_BASEMAPS.has(basemap) ? basemap : 'none',
     defaultLabels: user.defaultLabels !== false,
   };
@@ -188,7 +198,9 @@ export class PluginConfig {
   setViewer(patch = {}) {
     const current = this.data.viewer;
     const next = { ...current };
-    if (patch.tiandituToken !== undefined) {
+    if (patch.clearTiandituToken === true) {
+      next.tiandituToken = '';
+    } else if (patch.tiandituToken !== undefined) {
       const value = String(patch.tiandituToken || '').trim();
       if (value) next.tiandituToken = value;
     }
@@ -233,9 +245,25 @@ export class PluginConfig {
     const previous = raw.id ? this.getPortal(raw.id) : null;
     const url = normalizePortalUrl(raw.url || previous?.url || '');
     const username = String(raw.username ?? previous?.username ?? '').trim();
-    const password = String(raw.password || '') || previous?.password || '';
+    const sameIdentity = Boolean(
+      previous &&
+        previous.url === url &&
+        String(previous.username || '').trim() === username
+    );
+    const password =
+      String(raw.password || '') || (sameIdentity ? previous?.password || '' : '');
+    const base = previous ? { ...previous } : {};
+    if (previous && !sameIdentity) {
+      // The saved metadata belonged to another portal/account; never carry it
+      // over to a different host or username.
+      base.signedIn = false;
+      base.fullName = '';
+      base.role = '';
+      base.portalVersion = '';
+      base.lastLoginAt = '';
+    }
     const profile = normalizePortal({
-      ...(previous || {}),
+      ...base,
       ...raw,
       id: previous?.id || (raw.id ? raw.id : ''),
       url,

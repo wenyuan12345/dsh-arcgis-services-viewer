@@ -3,9 +3,28 @@
 // 绝不会出现在交给地图的图层地址里（那里走 IdentityManager 注册）。
 
 const CACHE_TTL_MS = 60_000;
+const CACHE_MAX_ENTRIES = 128;
 const { fetchWithFallback } = require('./net.cjs');
 const cache = new Map(); // 源指纹 -> { at, services }
 const featureServerCache = new Map(); // 源指纹|name -> { at, value }
+
+// Token refresh changes the cache key suffix, so unbounded Maps would keep
+// growing for the lifetime of the host process. Keep them bounded and drop
+// expired entries first.
+function cacheSet(map, key, value, maxEntries = CACHE_MAX_ENTRIES) {
+  if (map.has(key)) map.delete(key);
+  map.set(key, value);
+  if (map.size <= maxEntries) return;
+  const now = Date.now();
+  for (const [entryKey, entry] of map) {
+    if (entryKey !== key && entry && now - entry.at >= CACHE_TTL_MS) map.delete(entryKey);
+  }
+  while (map.size > maxEntries) {
+    const oldest = map.keys().next().value;
+    if (oldest === key) break;
+    map.delete(oldest);
+  }
+}
 
 // SceneServer / ImageServer 暂不支持，只收这两种
 const WANTED_TYPES = new Set(['MapServer', 'FeatureServer']);
@@ -123,7 +142,7 @@ async function listServices(source, keyword) {
     services = hit.services;
   } else {
     services = await collectServices(src);
-    cache.set(key, { at: now, services });
+    cacheSet(cache, key, { at: Date.now(), services });
   }
 
   const kw = String(keyword || '').trim().toLowerCase();
@@ -164,7 +183,7 @@ async function hasFeatureServer(source, serviceName) {
     `${src.url}/rest/services/${serviceName}/MapServer`
   );
 
-  featureServerCache.set(key, { at: Date.now(), value });
+  cacheSet(featureServerCache, key, { at: Date.now(), value });
   return value;
 }
 

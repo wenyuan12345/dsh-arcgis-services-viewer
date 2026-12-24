@@ -363,13 +363,22 @@ async function shareItem(source, itemId, { access = 'private' } = {}) {
   });
 }
 
+function luceneQuoted(value) {
+  return String(value || '')
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"');
+}
+
 async function searchItems(source, { query = '', types = ['Map Service', 'Feature Service'], num = 100 } = {}) {
   const portal = normalizePortalUrl(source.url);
   if (!portal) throw new Error('Portal 地址不能为空');
-  const typeQuery = types.map((type) => `type:"${type}"`).join(' OR ');
+  const typeQuery = types.map((type) => `type:"${luceneQuoted(type)}"`).join(' OR ');
   let q = `(${typeQuery})`;
   const text = String(query || '').trim();
-  if (text) q += ` AND (title:"${text}" OR tags:"${text}")`;
+  if (text) {
+    const term = luceneQuoted(text);
+    q += ` AND (title:"${term}" OR tags:"${term}")`;
+  }
   const url =
     `${portal}/sharing/rest/search?q=${encodeURIComponent(q)}` +
     `&num=${num}&sortField=title&sortOrder=asc`;
@@ -466,7 +475,12 @@ async function defaultBasemap(source) {
 
 // Portal 底图库：basemapGalleryGroupQuery 是一个 group 查询，组内条目通常是 Web Map。
 // 逐个读取 Web Map 的 data.baseMap，得到标题、空间参考和底图图层。
-async function basemaps(source) {
+const BASEMAPS_CACHE_TTL_MS = 5 * 60_000;
+const BASEMAPS_CACHE_MAX = 32;
+const BASEMAPS_FETCH_CONCURRENCY = 4;
+const basemapsCache = new Map(); // portal|username -> { expiresAt, value, pending }
+
+async function loadBasemaps(source) {
   const base = normalizePortalUrl(source.url);
   const token = await ensureToken(source);
   const self = await withPortalToken(source, (t) =>
@@ -503,30 +517,47 @@ async function basemaps(source) {
           `${base}/sharing/rest/search?q=${encodeURIComponent(`group:${group.id}`)}&num=100`,
           token
         );
-        for (const item of items.results || []) {
-          if (item.type !== 'Web Map') continue;
-          try {
-            const data = await portalJson(
-              `${base}/sharing/rest/content/items/${item.id}/data`,
-              token
-            );
-            const def = normalizeBaseMap(data?.baseMap);
-            if (!def) continue;
-            const id = String(item.id);
-            if (seen.has(id)) continue;
-            seen.add(id);
-            list.push({
-              id,
-              title: item.title || def.title,
-              spatialReference:
-                Number(data?.spatialReference?.latestWkid || data?.spatialReference?.wkid) ||
-                def.spatialReference,
-              baseMapLayers: def.baseMapLayers,
-              ...(def.referenceLayers ? { referenceLayers: def.referenceLayers } : {}),
-            });
-          } catch {
-            /* 单个 Web Map 读取失败不影响其他底图 */
+        const webMaps = (items.results || []).filter((item) => item && item.type === 'Web Map');
+        const loaded = new Array(webMaps.length).fill(null);
+        let cursor = 0;
+        const worker = async () => {
+          while (cursor < webMaps.length) {
+            const index = cursor;
+            cursor += 1;
+            const item = webMaps[index];
+            try {
+              const data = await portalJson(
+                `${base}/sharing/rest/content/items/${item.id}/data`,
+                token
+              );
+              const def = normalizeBaseMap(data?.baseMap);
+              if (def) loaded[index] = { item, data, def };
+            } catch {
+              /* 单个 Web Map 读取失败不影响其他底图 */
+            }
           }
+        };
+        await Promise.all(
+          Array.from(
+            { length: Math.min(BASEMAPS_FETCH_CONCURRENCY, webMaps.length) },
+            () => worker()
+          )
+        );
+        for (const entry of loaded) {
+          if (!entry) continue;
+          const { item, data, def } = entry;
+          const id = String(item.id);
+          if (seen.has(id)) continue;
+          seen.add(id);
+          list.push({
+            id,
+            title: item.title || def.title,
+            spatialReference:
+              Number(data?.spatialReference?.latestWkid || data?.spatialReference?.wkid) ||
+              def.spatialReference,
+            baseMapLayers: def.baseMapLayers,
+            ...(def.referenceLayers ? { referenceLayers: def.referenceLayers } : {}),
+          });
         }
       }
     } catch {
@@ -534,6 +565,43 @@ async function basemaps(source) {
     }
   }
   return list;
+}
+
+async function basemaps(source) {
+  const url = normalizePortalUrl(source?.url);
+  if (!url) return [];
+  const username = String(source?.username || '').trim();
+  const key = `${url}|${username}`;
+  const now = Date.now();
+  const hit = basemapsCache.get(key);
+  if (hit) {
+    if (hit.pending) return hit.pending;
+    if (hit.expiresAt > now) return hit.value;
+    basemapsCache.delete(key);
+  }
+  const entry = { expiresAt: 0, value: null, pending: null };
+  entry.pending = loadBasemaps(source).then(
+    (value) => {
+      entry.pending = null;
+      entry.value = value;
+      entry.expiresAt = Date.now() + BASEMAPS_CACHE_TTL_MS;
+      return value;
+    },
+    (err) => {
+      if (basemapsCache.get(key) === entry) basemapsCache.delete(key);
+      throw err;
+    }
+  );
+  basemapsCache.set(key, entry);
+  for (const [cacheKey, item] of basemapsCache) {
+    if (cacheKey !== key && !item.pending && item.expiresAt <= now) basemapsCache.delete(cacheKey);
+  }
+  while (basemapsCache.size > BASEMAPS_CACHE_MAX) {
+    const oldest = basemapsCache.keys().next().value;
+    if (oldest === key) break;
+    basemapsCache.delete(oldest);
+  }
+  return entry.pending;
 }
 
 // Portal 3D 底图库：3DBasemapGalleryGroupQuery 组内是 Web Scene，取 baseMap。

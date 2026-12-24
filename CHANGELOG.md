@@ -2,6 +2,28 @@
 
 All notable changes to `dsh-arcgis-services-viewer` are documented in this file.
 
+## 0.18.11
+
+- Speed up `arcgis_query_layer`: count, sample and distinct-value queries now run concurrently (up to 5 distinct fields in parallel) instead of stacking round trips.
+- Speed up style debugging: the workbench fetches `/state` immediately when the runtime reports `applied` / `error`, reports the fresh revision so HMR results reach the waiting tool without the 1-second poll delay, and skips the duplicate `reapply` once HMR already applied that revision.
+- Poll host-side runtime status every 50 ms instead of 120 ms while a tool is waiting for paint application.
+
+## 0.18.10
+
+- Cache workspace state in memory (invalidated on every workspace mutation) and slow UI polling while the page is hidden, reducing idle CPU and disk reads.
+- Skip no-op camera/extent writes and stop creating `.bak` copies for per-view state persistence; the workbench also skips unchanged view-state posts.
+- Load synced layers with bounded concurrency (4 at a time), preserve `scene.json` layer order afterwards and zoom once to the last zoomable layer.
+- Cache Portal basemap galleries per portal/account with TTL, in-flight deduplication and bounded parallel Web Map data fetches; bound the ArcGIS service directory caches to avoid growth after token refresh.
+- Escape quotes/backslashes in Portal search queries, reject ambiguous service title matches instead of silently picking the first result, report the actual Portal item layer count, and keep the current basemap label setting when `arcgis_set_basemap` omits `labels`.
+
+## 0.18.9
+
+- Harden the runtime Portal credential lifecycle: switching portals or signing out now clears old `IdentityManager` credentials and replaces the request interceptor, scoped to the active portal host only.
+- Repair corrupt JSON files from `.bak` and stop overwriting a valid backup with corrupt primary content on the next write.
+- Enforce same-origin (`Origin`/`Host`, `Sec-Fetch-Site`) and JSON `Content-Type` checks on the local HTTP API; remove wildcard CORS headers and add `nosniff`.
+- Authenticate shell <-> runtime `postMessage` commands with a per-workbench token, explicit parent origin and `targetOrigin`.
+- Resolve the Tianditu token in one server-side place (custom token can be cleared from settings; the runtime no longer carries the default key) and stop reusing a stored Portal password after the portal URL or username changes.
+
 ## 0.18.8
 
 - Tighten the styling prompt to the "1+1" mode: write the complete design in the first `arcgis_write_paint` call, allow at most one visual check, and at most one corrective rewrite (total writes <= 2).

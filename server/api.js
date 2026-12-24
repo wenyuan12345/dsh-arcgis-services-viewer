@@ -7,6 +7,7 @@ import {
   TIANDITU_BASEMAPS,
   TIANDITU_ORDER,
   basemapDefinition,
+  resolvedTiandituToken,
 } from './config.js';
 import {
   resolveBasemapSpatialReference,
@@ -73,18 +74,66 @@ function sendJson(res, status, payload) {
   res.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
     'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
   });
   res.end(body);
 }
 
+function errorWithStatus(message, statusCode) {
+  const error = new Error(message);
+  error.statusCode = statusCode;
+  return error;
+}
+
+// Browsers send Origin on cross-origin requests (including simple text/plain
+// POSTs that bypass CORS preflight). The workbench shell and the Vite runtime
+// are always same-origin with the server they call, so the Origin host must
+// match Host. Requests without Origin (local CLI/tests) remain allowed.
+function requestOriginAllowed(req) {
+  const headers = req.headers || {};
+  const site = String(headers['sec-fetch-site'] || '').trim().toLowerCase();
+  if (site === 'cross-site') return false;
+  const rawOrigin = headers.origin;
+  const originValue = Array.isArray(rawOrigin) ? rawOrigin[0] : rawOrigin;
+  if (originValue === undefined || originValue === null || String(originValue).trim() === '') {
+    return true;
+  }
+  const origin = String(originValue).trim();
+  if (!origin || origin.toLowerCase() === 'null') return false;
+  let originHost = '';
+  try {
+    const parsed = new URL(origin);
+    if (!/^https?:$/i.test(parsed.protocol)) return false;
+    originHost = parsed.host.toLowerCase();
+  } catch {
+    return false;
+  }
+  const rawHost = headers.host;
+  const host = String((Array.isArray(rawHost) ? rawHost[0] : rawHost) || '').trim().toLowerCase();
+  return Boolean(host) && originHost === host;
+}
+
 function readBody(req) {
   return new Promise((resolve, reject) => {
+    const headers = req.headers || {};
+    const contentLength = Number(headers['content-length']);
+    const hasBody =
+      (Number.isFinite(contentLength) && contentLength > 0) ||
+      Boolean(headers['transfer-encoding']);
+    const baseType = String(headers['content-type'] || '')
+      .split(';')[0]
+      .trim()
+      .toLowerCase();
+    if ((hasBody || baseType) && baseType !== 'application/json') {
+      reject(errorWithStatus('请求 Content-Type 必须为 application/json', 415));
+      return;
+    }
     let size = 0;
     const chunks = [];
     req.on('data', (chunk) => {
       size += chunk.length;
       if (size > MAX_BODY_BYTES) {
-        reject(new Error('请求体过大'));
+        reject(errorWithStatus('请求体过大', 413));
         req.destroy();
         return;
       }
@@ -99,7 +148,7 @@ function readBody(req) {
       try {
         resolve(JSON.parse(text));
       } catch {
-        reject(new Error('请求体不是合法 JSON'));
+        reject(errorWithStatus('请求体不是合法 JSON', 400));
       }
     });
     req.on('error', reject);
@@ -161,6 +210,10 @@ export function createApiHandler({
   return async function handler(req, res) {
     try {
       const url = new URL(req.url || '/', 'http://localhost');
+      if (!requestOriginAllowed(req)) {
+        sendJson(res, 403, { ok: false, error: '跨站请求被拒绝' });
+        return;
+      }
       const sessionId = requestSessionId(req, url);
       const workspace = typeof workspaceFor === 'function' ? workspaceFor(sessionId) : defaultWorkspace;
       let route = url.pathname;
@@ -174,9 +227,6 @@ export function createApiHandler({
       if (req.method === 'OPTIONS') {
         res.writeHead(204, {
           allow: 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
-          'access-control-allow-origin': '*',
-          'access-control-allow-headers': 'content-type,x-dsh-arcgis-session',
-          'access-control-allow-methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
         });
         res.end();
         return;
@@ -248,7 +298,7 @@ export function createApiHandler({
       if (req.method === 'GET' && route === '/viewer-config.json') {
         const viewer = pluginConfig.get().viewer;
         sendJson(res, 200, {
-          tiandituToken: viewer.tiandituToken,
+          tiandituToken: resolvedTiandituToken(viewer),
           defaultLabels: viewer.defaultLabels,
           defaultBasemap: viewer.defaultBasemap,
         });
@@ -688,7 +738,8 @@ export function createApiHandler({
 
       sendJson(res, 404, { ok: false, error: `未找到接口：${req.method} ${url.pathname}` });
     } catch (err) {
-      sendJson(res, 400, { ok: false, error: err?.message || String(err) });
+      const status = Number(err?.statusCode) || 400;
+      sendJson(res, status, { ok: false, error: err?.message || String(err) });
     }
   };
 }

@@ -15,7 +15,13 @@ import { FocusNotifier } from '../server/focus.js';
 import { createApiHandler } from '../server/api.js';
 import { describeService, normalizeServiceRef } from '../server/arcgis.js';
 import { buildImagePdf } from '../server/print.js';
-import { PluginConfig, basemapDefinition } from '../server/config.js';
+import {
+  DEFAULT_TIANDITU_KEY,
+  PluginConfig,
+  basemapDefinition,
+  resolvedTiandituToken,
+} from '../server/config.js';
+import { savePortal, signInPortal } from '../server/portal-service.js';
 import {
   resolveBasemapSpatialReference,
   resolveNewViewBasemap,
@@ -853,6 +859,7 @@ test('portal item: 只读打开 Portal Web Map / Web Scene', async () => {
     assert.equal(opened.view.readonly, true);
     assert.equal(opened.viewType, 'map');
     assert.equal(opened.portalItem.itemId, webmapId);
+    assert.equal(opened.item.layerCount, 0);
     assert.ok(fs.existsSync(path.join(opened.viewDir, 'portal-item.json')));
     const snapshot = JSON.parse(
       fs.readFileSync(path.join(opened.viewDir, 'portal-item.json'), 'utf8')
@@ -864,6 +871,7 @@ test('portal item: 只读打开 Portal Web Map / Web Scene', async () => {
     assert.equal(reused.ok, true);
     assert.equal(reused.reused, true);
     assert.equal(reused.viewId, opened.viewId);
+    await assert.rejects(() => openTool.execute({ item: 'Demo' }, exec), /匹配到多个条目/);
 
     const scene = await openTool.execute({ item: websceneId }, exec);
     assert.equal(scene.ok, true);
@@ -1245,6 +1253,29 @@ test('runtime-template: 使用完整 @arcgis/core 与 Vite HMR', () => {
   const pluginSource = fs.readFileSync(path.join(ROOT, 'src', 'plugin.js'), 'utf8');
   assert.match(pluginSource, /pendingBasemapForceRef/);
   assert.match(pluginSource, /forceBasemap/);
+  assert.match(source, /from '\.\/portal-auth\.js'/);
+  assert.match(source, /from '\.\/command-gate\.js'/);
+  assert.match(source, /portalAuth\.apply\(auth\)/);
+  assert.match(source, /COMMAND_GATE\.isAllowed\(event, msg\)/);
+  assert.match(source, /COMMAND_GATE\.targetOrigin\(\)/);
+  assert.doesNotMatch(source, /92e35665230f386808adcc605caf9f72/);
+  assert.doesNotMatch(source, /DEFAULT_TIANDITU_KEY/);
+  assert.match(pluginSource, /cmdTokenRef/);
+  assert.match(pluginSource, /parentOrigin/);
+  assert.match(pluginSource, /token: cmdTokenRef\.current/);
+  assert.match(pluginSource, /persistedViewStateRef/);
+  assert.match(pluginSource, /document\.hidden \? 3000/);
+  assert.match(pluginSource, /hmrAppliedRevisionRef/);
+  assert.match(pluginSource, /reportRuntimeEvent/);
+  assert.match(pluginSource, /if \(hmrApplied && !sceneChanged && !forceBasemap\)/);
+  assert.match(source, /LAYER_SYNC_CONCURRENCY/);
+  assert.match(source, /map\.reorder\(ordered\[index\], index\)/);
+  const portalAuthSource = fs.readFileSync(
+    path.join(ROOT, 'runtime-template', 'runtime', 'portal-auth.js'),
+    'utf8'
+  );
+  assert.match(portalAuthSource, /destroyCredentials\(\)/);
+  assert.match(portalAuthSource, /interceptors\.push\(interceptor\)/);
   assert.doesNotMatch(source, /new URL\(`\.\.\/\$\{/);
   assert.doesNotMatch(source, /js\.arcgis\.com/);
   const viteRuntimeSource = fs.readFileSync(
@@ -1315,6 +1346,9 @@ test('client: client.js 注册正确的模块 id 和 slots', async () => {
   const source = fs.readFileSync(clientFile, 'utf8');
   assert.match(source, /pluginVersion/);
   assert.match(source, /setPluginVersion\(String\(cfg\.version/);
+  assert.match(source, /cmdTokenRef/);
+  assert.match(source, /parentOrigin/);
+  assert.match(source, /hmrAppliedRevisionRef/);
   const pluginSource = fs.readFileSync(path.join(ROOT, 'src', 'plugin.js'), 'utf8');
   assert.match(pluginSource, /插件版本/);
   let captured = null;
@@ -1381,4 +1415,347 @@ test('client: client.js 注册正确的模块 id 和 slots', async () => {
   assert.equal(settingsSlot.id, 'dsh-arcgis-services-viewer');
   const paneSlot = slots.find((slot) => slot.name === 'sidebar.right.pane.tab');
   assert.equal(paneSlot.key, 'dsh-arcgis-services-viewer/tab');
+});
+
+function rawRequest(base, method, route, { headers = {}, body = null } = {}) {
+  return new Promise((resolve, reject) => {
+    const target = new URL(route, base);
+    const payload =
+      body === null || body === undefined ? null : Buffer.from(String(body), 'utf8');
+    const req = http.request(
+      {
+        hostname: target.hostname,
+        port: target.port,
+        path: `${target.pathname}${target.search}`,
+        method,
+        headers: {
+          ...(payload
+            ? {
+                'content-type': 'application/json',
+                'content-length': String(payload.length),
+              }
+            : {}),
+          ...headers,
+        },
+      },
+      (res) => {
+        const chunks = [];
+        res.on('data', (chunk) => chunks.push(chunk));
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          let json = null;
+          try {
+            json = text ? JSON.parse(text) : null;
+          } catch {
+            json = null;
+          }
+          resolve({ status: res.statusCode, headers: res.headers, text, json });
+        });
+      }
+    );
+    req.on('error', reject);
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
+test('api security: 来源校验、OPTIONS 与 JSON Content-Type', async () => {
+  const dir = tempDir('dsh-arcgis-api-sec-');
+  const workspace = new ViewerWorkspace({ rootDir: path.join(dir, '.dsh-arcgis-services-viewer') });
+  workspace.init();
+  const config = new PluginConfig({ rootDir: workspace.rootDir });
+  const handler = createApiHandler({ workspace, config });
+  const api = await startServer(handler);
+  const base = api.base;
+  try {
+    const health = await rawRequest(base, 'GET', `${API_PREFIX}/health`);
+    assert.equal(health.status, 200);
+    assert.equal(health.json.ok, true);
+    assert.equal(health.headers['x-content-type-options'], 'nosniff');
+
+    // Cross-origin state-changing requests are rejected and change nothing.
+    const cross = await rawRequest(base, 'POST', `${API_PREFIX}/config/viewer`, {
+      headers: { origin: 'https://evil.example' },
+      body: JSON.stringify({ defaultLabels: false }),
+    });
+    assert.equal(cross.status, 403);
+    assert.equal(cross.json.ok, false);
+    assert.equal(config.get().viewer.defaultLabels, true);
+
+    const nullOrigin = await rawRequest(base, 'POST', `${API_PREFIX}/config/viewer`, {
+      headers: { origin: 'null' },
+      body: JSON.stringify({ defaultLabels: false }),
+    });
+    assert.equal(nullOrigin.status, 403);
+
+    const crossSite = await rawRequest(base, 'GET', `${API_PREFIX}/config`, {
+      headers: { 'sec-fetch-site': 'cross-site' },
+    });
+    assert.equal(crossSite.status, 403);
+
+    const preflightCross = await rawRequest(base, 'OPTIONS', `${API_PREFIX}/state`, {
+      headers: { origin: 'https://evil.example' },
+    });
+    assert.equal(preflightCross.status, 403);
+    const preflightSame = await rawRequest(base, 'OPTIONS', `${API_PREFIX}/state`, {
+      headers: { origin: base },
+    });
+    assert.equal(preflightSame.status, 204);
+    assert.equal(preflightSame.headers['access-control-allow-origin'], undefined);
+    assert.equal(preflightSame.headers['access-control-allow-methods'], undefined);
+
+    // Same-origin browser POST and no-Origin local requests remain allowed.
+    const same = await rawRequest(base, 'POST', `${API_PREFIX}/config/viewer`, {
+      headers: { origin: base },
+      body: JSON.stringify({ defaultLabels: false }),
+    });
+    assert.equal(same.status, 200);
+    assert.equal(same.json.ok, true);
+    assert.equal(config.get().viewer.defaultLabels, false);
+
+    const noOrigin = await rawRequest(base, 'GET', `${API_PREFIX}/config`);
+    assert.equal(noOrigin.status, 200);
+    assert.equal(noOrigin.json.ok, true);
+
+    // A text/plain body is a simple cross-site request vector: reject it.
+    const plain = await rawRequest(base, 'POST', `${API_PREFIX}/config/viewer`, {
+      headers: { origin: base, 'content-type': 'text/plain' },
+      body: JSON.stringify({ defaultLabels: true }),
+    });
+    assert.equal(plain.status, 415);
+    assert.equal(plain.json.ok, false);
+    assert.equal(config.get().viewer.defaultLabels, false);
+
+    const badJson = await rawRequest(base, 'POST', `${API_PREFIX}/config/viewer`, {
+      headers: { origin: base, 'content-type': 'application/json' },
+      body: '{bad',
+    });
+    assert.equal(badJson.status, 400);
+    assert.equal(badJson.json.ok, false);
+
+    // /viewer-config.json resolves the built-in default until a custom token is set.
+    const initial = await rawRequest(base, 'GET', `${API_PREFIX}/viewer-config.json`);
+    assert.equal(initial.json.tiandituToken, DEFAULT_TIANDITU_KEY);
+
+    const setToken = await rawRequest(base, 'POST', `${API_PREFIX}/config/viewer`, {
+      headers: { origin: base },
+      body: JSON.stringify({ tiandituToken: 'custom-key-1' }),
+    });
+    assert.equal(setToken.status, 200);
+    assert.equal(setToken.json.config.viewer.hasTiandituToken, true);
+    const custom = await rawRequest(base, 'GET', `${API_PREFIX}/viewer-config.json`);
+    assert.equal(custom.json.tiandituToken, 'custom-key-1');
+
+    const persisted = new PluginConfig({ rootDir: workspace.rootDir });
+    assert.equal(persisted.get().viewer.tiandituToken, 'custom-key-1');
+
+    const clearToken = await rawRequest(base, 'POST', `${API_PREFIX}/config/viewer`, {
+      headers: { origin: base },
+      body: JSON.stringify({ clearTiandituToken: true }),
+    });
+    assert.equal(clearToken.status, 200);
+    assert.equal(clearToken.json.config.viewer.hasTiandituToken, false);
+    const fallback = await rawRequest(base, 'GET', `${API_PREFIX}/viewer-config.json`);
+    assert.equal(fallback.json.tiandituToken, DEFAULT_TIANDITU_KEY);
+  } finally {
+    await new Promise((resolve) => api.server.close(resolve));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('config: 天地图 Token 的默认、自定义与清空语义', () => {
+  const dir = tempDir('dsh-arcgis-config-');
+  try {
+    const config = new PluginConfig({ rootDir: dir });
+    assert.equal(config.get().viewer.tiandituToken, '');
+    assert.equal(config.publicConfig().viewer.hasTiandituToken, false);
+    assert.equal(resolvedTiandituToken(config.get().viewer), DEFAULT_TIANDITU_KEY);
+
+    config.setViewer({ tiandituToken: 'custom-123' });
+    assert.equal(config.get().viewer.tiandituToken, 'custom-123');
+    assert.equal(config.publicConfig().viewer.hasTiandituToken, true);
+    assert.equal(resolvedTiandituToken(config.get().viewer), 'custom-123');
+
+    // Blank without the explicit clear flag keeps the current custom token.
+    config.setViewer({ tiandituToken: '' });
+    assert.equal(config.get().viewer.tiandituToken, 'custom-123');
+
+    config.setViewer({ clearTiandituToken: true });
+    assert.equal(config.get().viewer.tiandituToken, '');
+    assert.equal(config.publicConfig().viewer.hasTiandituToken, false);
+    assert.equal(resolvedTiandituToken(config.get().viewer), DEFAULT_TIANDITU_KEY);
+
+    // A saved value equal to the built-in token is treated as "unset".
+    config.setViewer({ tiandituToken: DEFAULT_TIANDITU_KEY });
+    assert.equal(config.get().viewer.tiandituToken, '');
+    assert.equal(config.publicConfig().viewer.hasTiandituToken, false);
+
+    // Legacy config.json files that persisted the default token migrate to unset.
+    fs.writeFileSync(
+      path.join(dir, 'config.json'),
+      JSON.stringify({ viewer: { tiandituToken: DEFAULT_TIANDITU_KEY } }),
+      'utf8'
+    );
+    const legacy = new PluginConfig({ rootDir: dir });
+    assert.equal(legacy.get().viewer.tiandituToken, '');
+    assert.equal(legacy.publicConfig().viewer.hasTiandituToken, false);
+    assert.equal(resolvedTiandituToken(legacy.get().viewer), DEFAULT_TIANDITU_KEY);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('portal credentials: 换了地址或用户名不会沿用旧密码', async () => {
+  const dir = tempDir('dsh-arcgis-portal-cred-');
+  try {
+    const config = new PluginConfig({ rootDir: dir });
+    const saved = config.upsertPortal({
+      url: 'https://portal-a.example.com/portal',
+      username: 'alice',
+      password: 'secret-a',
+      signedIn: true,
+      name: 'Portal A',
+      fullName: 'Alice',
+    });
+    assert.ok(saved.id);
+    assert.equal(saved.password, 'secret-a');
+
+    // Same normalized URL + username: blank password keeps the stored one.
+    const same = savePortal(config, {
+      id: saved.id,
+      name: 'Portal A renamed',
+      url: 'https://portal-a.example.com/portal/',
+      username: 'alice',
+      password: '',
+    });
+    assert.equal(same.profile.hasPassword, true);
+    assert.equal(Object.prototype.hasOwnProperty.call(same.profile, 'password'), false);
+    assert.equal(config.getPortal(saved.id).password, 'secret-a');
+    assert.equal(config.getPortal(saved.id).signedIn, true);
+    assert.equal(config.getPortal(saved.id).name, 'Portal A renamed');
+
+    // Changed URL with blank password: old password and login state are cleared.
+    const moved = savePortal(config, {
+      id: saved.id,
+      url: 'https://portal-b.example.com/portal',
+      username: 'alice',
+      password: '',
+    });
+    assert.equal(moved.profile.hasPassword, false);
+    assert.equal(config.getPortal(saved.id).password, '');
+    assert.equal(config.getPortal(saved.id).signedIn, false);
+    assert.equal(config.getPortal(saved.id).fullName, '');
+
+    // Signing in to the changed identity without a new password is rejected
+    // before any network request is made.
+    config.upsertPortal({
+      id: saved.id,
+      url: 'https://portal-b.example.com/portal',
+      username: 'alice',
+      password: 'secret-b',
+      signedIn: true,
+    });
+    await assert.rejects(
+      () =>
+        signInPortal(config, {
+          id: saved.id,
+          url: 'https://portal-c.example.com/portal',
+          username: 'alice',
+          password: '',
+        }),
+      /修改门户地址或用户名后需要重新输入密码/
+    );
+    assert.equal(config.getPortal(saved.id).password, 'secret-b');
+    await assert.rejects(
+      () =>
+        signInPortal(config, {
+          url: 'https://portal-c.example.com/portal',
+          username: 'alice',
+          password: '',
+        }),
+      /请填写 Portal 用户名和密码/
+    );
+
+    // Changed username with blank password clears the old secret too.
+    const renamed = savePortal(config, {
+      id: saved.id,
+      url: 'https://portal-b.example.com/portal',
+      username: 'bob',
+      password: '',
+    });
+    assert.equal(renamed.profile.hasPassword, false);
+    assert.equal(config.getPortal(saved.id).password, '');
+    assert.equal(config.getPortal(saved.id).signedIn, false);
+
+    // Defense in depth at the config layer as well.
+    const direct = config.upsertPortal({
+      id: saved.id,
+      url: 'https://portal-b.example.com/portal',
+      username: 'bob',
+      password: 'secret-bob',
+    });
+    assert.equal(direct.password, 'secret-bob');
+    const directChanged = config.upsertPortal({
+      id: saved.id,
+      url: 'https://portal-other.example.com/portal',
+      username: 'bob',
+      password: '',
+    });
+    assert.equal(directChanged.password, '');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('workspace: 状态缓存随写入失效，视图状态未变化时不落盘', async () => {
+  const dir = tempDir('dsh-arcgis-state-cache-');
+  try {
+    const workspace = new ViewerWorkspace({ hostWorkspace: dir });
+    workspace.init();
+    const viewId = workspace.state().activeViewId;
+    assert.equal(workspace.state().view.layers.length, 0);
+    workspace.addLayer(viewId, {
+      url: 'https://example.com/arcgis/rest/services/CacheTest/MapServer',
+      title: 'Cache Layer',
+      kind: 'dynamic',
+    });
+    assert.equal(workspace.state().view.layers.length, 1);
+
+    const sceneFile = path.join(
+      dir,
+      '.dsh-arcgis-services-viewer',
+      'views',
+      viewId,
+      'scene.json'
+    );
+    fs.rmSync(`${sceneFile}.bak`, { force: true });
+    const nextState = {
+      spatialReference: 3857,
+      extent: { xmin: 1, ymin: 2, xmax: 3, ymax: 4 },
+      camera: null,
+    };
+    workspace.setViewState(viewId, nextState);
+    assert.equal(workspace.state().view.extent.xmin, 1);
+    assert.equal(fs.existsSync(`${sceneFile}.bak`), false);
+
+    const mtimeBefore = fs.statSync(sceneFile).mtimeMs;
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    workspace.setViewState(viewId, {
+      spatialReference: 3857,
+      extent: { xmin: 1, ymin: 2, xmax: 3, ymax: 4 },
+      camera: null,
+    });
+    assert.equal(fs.statSync(sceneFile).mtimeMs, mtimeBefore);
+    assert.equal(fs.existsSync(`${sceneFile}.bak`), false);
+
+    workspace.setViewState(viewId, {
+      spatialReference: 3857,
+      extent: { xmin: 1, ymin: 2, xmax: 5, ymax: 4 },
+      camera: null,
+    });
+    assert.equal(workspace.state().view.extent.xmax, 5);
+    assert.equal(fs.existsSync(`${sceneFile}.bak`), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

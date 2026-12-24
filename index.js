@@ -10,6 +10,7 @@ import {
   TIANDITU_ORDER,
   basemapDefinition,
   normalizePortalUrl,
+  resolvedTiandituToken,
 } from './server/config.js';
 import {
   resolveBasemapSpatialReference,
@@ -346,7 +347,7 @@ async function waitForRuntimeStatus(workspace, viewId, revision, timeoutMs = 350
     ) {
       return status;
     }
-    await sleep(120);
+    await sleep(50);
   }
   return workspace.readRuntimeStatus(viewId);
 }
@@ -600,12 +601,6 @@ async function resolveServiceRef(config, ref, { types, modeValue = 'auto' } = {}
   const items = search.items || [];
   const key = text.toLowerCase();
   const exact = items.filter((item) => String(item.title || '').toLowerCase() === key);
-  const candidates = exact.length ? exact : items;
-  const hit =
-    candidates.find((item) => String(item.itemId || '').toLowerCase() === key) ||
-    candidates[0] ||
-    items.find((item) => String(item.title || '').toLowerCase().includes(key));
-  if (!hit) throw new Error(`Portal 里没有找到：${text}`);
   if (exact.length > 1) {
     throw new Error(
       `Portal 里有多个同名条目：${exact
@@ -614,6 +609,23 @@ async function resolveServiceRef(config, ref, { types, modeValue = 'auto' } = {}
         .join('、')}。请改用 item id 或 URL。`
     );
   }
+  let hit = exact[0] || null;
+  if (!hit) {
+    const containing = items.filter((item) =>
+      String(item.title || '').toLowerCase().includes(key)
+    );
+    const candidates = containing.length ? containing : items;
+    if (candidates.length > 1) {
+      throw new Error(
+        `Portal 里匹配到多个条目：${candidates
+          .slice(0, 6)
+          .map((item) => `${item.title}（${item.type} · ${item.itemId}）`)
+          .join('、')}。请改用更精确的标题、item id 或 URL。`
+      );
+    }
+    hit = candidates[0] || null;
+  }
+  if (!hit) throw new Error(`Portal 里没有找到：${text}`);
   const item = withItemUrl(portalProfile, await getPortalItem(config, hit.itemId));
   return { profile: signedInProfile, item };
 }
@@ -732,7 +744,7 @@ export function apply(ctx) {
     viewerConfigProvider: () => {
       const viewer = config.get().viewer;
       return {
-        tiandituToken: viewer.tiandituToken,
+        tiandituToken: resolvedTiandituToken(viewer),
         defaultLabels: viewer.defaultLabels,
         defaultBasemap: viewer.defaultBasemap,
       };
@@ -865,7 +877,18 @@ export function apply(ctx) {
         portalSnapshot: snapshot,
       });
     }
-    return { view, reused, item, portalItem, portalName, viewType: view.viewType, spatialReference: view.spatialReference };
+    return {
+      view,
+      reused,
+      item,
+      portalItem,
+      portalName,
+      viewType: view.viewType,
+      spatialReference: view.spatialReference,
+      layerCount: Array.isArray(snapshot.data?.operationalLayers)
+        ? snapshot.data.operationalLayers.length
+        : 0,
+    };
   }
 
   register(
@@ -1025,9 +1048,6 @@ export function apply(ctx) {
           });
           const outcome = runtimeOutcome(runtimeStatus, revision);
           const typeLabel = opened.item.type === 'Web Scene' ? 'Web Scene' : 'Web Map';
-          const layerCount = Array.isArray(opened.item?.data?.operationalLayers)
-            ? opened.item.data.operationalLayers.length
-            : null;
           const baseMessage =
             `已打开只读 Portal ${typeLabel}「${opened.view.title}」${opened.reused ? '（复用已打开视图）' : ''}，视图 id=${viewId}，类型=${opened.viewType}。` +
             `\n该视图为只读 Portal 条目：图层、底图、坐标系和样式均不可修改；需要编辑请用 ${TOOL_NAMES.createView} 新建视图后重新加载数据。`;
@@ -1045,7 +1065,7 @@ export function apply(ctx) {
               type: opened.item.type,
               url: opened.portalItem.url || '',
               owner: opened.item.owner || '',
-              layerCount,
+              layerCount: opened.layerCount,
             },
             portalItem: opened.portalItem,
             workspace: workspace.rootDir,
@@ -2058,7 +2078,17 @@ export function apply(ctx) {
         const viewId = String(args.view_id || workspace.state().activeViewId || '');
         if (!viewId || !workspace.viewExists(viewId)) throw new Error('当前没有可用视图');
         workspace.assertEditableView(viewId, '切换底图');
-        const labels = args.labels !== false;
+        const current = workspace.getView(viewId);
+        if (!current) throw new Error('当前没有可用视图');
+        const currentHasBasemap = Boolean(
+          current.basemap && current.basemap.kind !== 'none' && current.basemap.id !== 'none'
+        );
+        const labels =
+          args.labels === undefined
+            ? currentHasBasemap
+              ? current.basemap.labels !== false
+              : true
+            : args.labels !== false;
         const lower = ref.toLowerCase();
         let basemap = null;
         for (const id of TIANDITU_ORDER) {
@@ -2098,8 +2128,6 @@ export function apply(ctx) {
           }
         }
         if (!basemap) throw new Error(`不支持的底图：${ref}`);
-        const current = workspace.getView(viewId);
-        if (!current) throw new Error('当前没有可用视图');
         const srInfo = resolveBasemapSpatialReference(current, basemap);
         const view = workspace.setBasemap(
           viewId,

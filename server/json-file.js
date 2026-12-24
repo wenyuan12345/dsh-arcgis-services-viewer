@@ -19,6 +19,16 @@ export function readJsonFile(file, { fallback = undefined, throwOnError = false 
     if (fs.existsSync(backup)) {
       try {
         const recovered = JSON.parse(fs.readFileSync(backup, 'utf8'));
+        // Self-heal the primary file from the good backup without touching the
+        // backup itself (writeJsonFile with backup:false never reads the
+        // corrupt primary into .bak).
+        try {
+          writeJsonFile(file, recovered, { backup: false });
+        } catch (repairErr) {
+          console.warn(
+            `[dsh-arcgis-services-viewer] JSON 备份恢复后写回主文件失败：${file}（${repairErr?.message || repairErr}）`
+          );
+        }
         console.warn(`[dsh-arcgis-services-viewer] JSON 损坏，已从备份读取：${file}`);
         return recovered;
       } catch {
@@ -41,6 +51,9 @@ export function writeJsonFile(file, data, { backup = true } = {}) {
   fs.writeFileSync(tmp, text, 'utf8');
   if (backup && fs.existsSync(file)) {
     try {
+      // Only back up a valid primary file; otherwise keep the existing good
+      // .bak instead of overwriting it with corrupt content.
+      JSON.parse(fs.readFileSync(file, 'utf8'));
       fs.copyFileSync(file, `${file}.bak`);
     } catch {
       /* backup failure must not block saving */

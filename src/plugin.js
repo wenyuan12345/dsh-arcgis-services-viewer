@@ -239,6 +239,21 @@ function safeFileName(value, fallback = 'print') {
   );
 }
 
+function makeCommandToken() {
+  try {
+    if (globalThis.crypto?.getRandomValues) {
+      const bytes = new Uint8Array(16);
+      globalThis.crypto.getRandomValues(bytes);
+      return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+    }
+  } catch {
+    /* fall through to Math.random */
+  }
+  return `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}${Math.random()
+    .toString(36)
+    .slice(2)}`;
+}
+
 function downloadOutput(viewId, output, sessionId = '') {
   if (!output?.name) return;
   const anchor = document.createElement('a');
@@ -623,6 +638,16 @@ function SettingsPanel({ onChanged }) {
       '底图设置已保存'
     );
 
+  const clearTiandituToken = () =>
+    act(
+      () =>
+        api('/config/viewer', {
+          method: 'POST',
+          body: JSON.stringify({ clearTiandituToken: true }),
+        }),
+      '已恢复内置默认 Token'
+    );
+
   const portals = config?.portals || [];
 
   return h(
@@ -952,12 +977,19 @@ function SettingsPanel({ onChanged }) {
         h(
           'div',
           { className: 'dsh-arcgis-field' },
-          h('label', null, '天地图浏览器端 Token（留空沿用）'),
+          h('label', null, '天地图浏览器端 Token（留空保持当前）'),
           h('input', {
             value: viewerForm.tiandituToken,
-            placeholder: config?.viewer?.hasTiandituToken ? '已配置' : '可选',
+            placeholder: config?.viewer?.hasTiandituToken
+              ? '已配置自定义 Token，输入新值可替换'
+              : '当前使用内置默认 Token，可选填自定义 Token',
             onChange: (e) => setViewerForm({ ...viewerForm, tiandituToken: e.target.value }),
-          })
+          }),
+          h(
+            'div',
+            { className: 'dsh-arcgis-muted' },
+            config?.viewer?.hasTiandituToken ? '已使用自定义 Token' : '使用内置默认 Token'
+          )
         )
       ),
       h(
@@ -973,6 +1005,18 @@ function SettingsPanel({ onChanged }) {
       h(
         'div',
         { className: 'dsh-arcgis-row' },
+        config?.viewer?.hasTiandituToken
+          ? h(
+              'button',
+              {
+                type: 'button',
+                className: 'dsh-arcgis-btn',
+                style: { flex: 'none' },
+                onClick: clearTiandituToken,
+              },
+              '恢复内置默认 Token'
+            )
+          : null,
         h(
           'button',
           {
@@ -1102,6 +1146,11 @@ function Workbench({ runtime, sessionId }) {
   const processingJobsRef = React.useRef(new Set());
   const stateRef = React.useRef(null);
   const processJobRef = React.useRef(null);
+  const cmdTokenRef = React.useRef('');
+  if (!cmdTokenRef.current) cmdTokenRef.current = makeCommandToken();
+  const runtimeOriginRef = React.useRef('');
+  const persistedViewStateRef = React.useRef(new Map());
+  const hmrAppliedRevisionRef = React.useRef(null);
 
   const activeViewId = state?.activeViewId || '';
   const activeView = state?.view || null;
@@ -1109,6 +1158,13 @@ function Workbench({ runtime, sessionId }) {
   const activeRevision = activeView?.revision || 0;
   const activeBasemapId = activeView?.basemap?.id || 'none';
   const runtimeUrl = state?.runtimeUrl || '';
+  let runtimeOrigin = '';
+  try {
+    runtimeOrigin = runtimeUrl ? new URL(runtimeUrl).origin : '';
+  } catch {
+    runtimeOrigin = '';
+  }
+  runtimeOriginRef.current = runtimeOrigin;
   stateRef.current = state;
   activeViewIdRef.current = activeViewId;
   activeRevisionRef.current = activeRevision;
@@ -1167,13 +1223,28 @@ function Workbench({ runtime, sessionId }) {
         reject(new Error('地图运行时尚未就绪'));
         return;
       }
+      const targetOrigin = runtimeOriginRef.current;
+      if (!targetOrigin) {
+        reject(new Error('地图运行时地址无效'));
+        return;
+      }
       const id = `cmd-${(commandSeq += 1)}`;
       const timer = setTimeout(() => {
         pendingCmdsRef.current.delete(id);
         reject(new Error(`运行时命令超时：${cmd}`));
       }, timeoutMs);
       pendingCmdsRef.current.set(id, { resolve, reject, timer });
-      win.postMessage({ source: 'dsh-arcgis-shell', type: 'cmd', id, cmd, args }, '*');
+      win.postMessage(
+        {
+          source: 'dsh-arcgis-shell',
+          type: 'cmd',
+          id,
+          cmd,
+          args,
+          token: cmdTokenRef.current,
+        },
+        targetOrigin
+      );
     });
   }, []);
 
@@ -1189,10 +1260,13 @@ function Workbench({ runtime, sessionId }) {
           camera: state.camera || null,
         };
         if (!next.extent && !next.camera) return false;
+        const fingerprint = JSON.stringify(next);
+        if (persistedViewStateRef.current.get(viewId) === fingerprint) return true;
         await call(`/views/${encodeURIComponent(viewId)}/view`, {
           method: 'POST',
           body: JSON.stringify({ state: next }),
         });
+        persistedViewStateRef.current.set(viewId, fingerprint);
         return true;
       } catch {
         return false;
@@ -1222,7 +1296,7 @@ function Workbench({ runtime, sessionId }) {
       } catch (err) {
         if (alive) setError(err?.message || String(err));
       } finally {
-        if (alive) timer = setTimeout(load, 1000);
+        if (alive) timer = setTimeout(load, document.hidden ? 3000 : 1000);
       }
     };
     load();
@@ -1248,6 +1322,7 @@ function Workbench({ runtime, sessionId }) {
     syncedBasemapRef.current = '';
     pendingBasemapForceRef.current = false;
     pendingHmrErrorRef.current = null;
+    hmrAppliedRevisionRef.current = null;
     revisionErrorsRef.current = [];
     revisionLogsRef.current = [];
     setRuntimeError('');
@@ -1259,10 +1334,34 @@ function Workbench({ runtime, sessionId }) {
   }, [activeViewId, activeSpatialReference]);
 
   React.useEffect(() => {
+    // HMR can apply a new paint.js before the periodic /state poll delivers the
+    // new view revision. Fetch /state once on runtime events so the applied /
+    // error status is reported with the new revision immediately, and remember
+    // it so the later UI sync does not re-run the same paint.js a second time.
+    const reportRuntimeEvent = async (status, message, errors, logs, scene) => {
+      const targetViewId = activeViewIdRef.current;
+      if (!targetViewId) return;
+      let revision = syncedRevisionRef.current || activeRevisionRef.current;
+      try {
+        const data = await call('/state');
+        if (activeViewIdRef.current !== targetViewId) return;
+        if (data?.activeViewId === targetViewId) {
+          const incoming = Number(data?.view?.revision) || 0;
+          if (incoming > revision) {
+            hmrAppliedRevisionRef.current = { viewId: targetViewId, revision: incoming };
+            revision = incoming;
+          }
+        }
+      } catch {
+        /* fall back to the last known revision */
+      }
+      reportRuntimeStatus(status, message, revision, errors, logs, scene);
+    };
     const onMessage = (event) => {
       const msg = event.data;
       if (!msg || msg.source !== 'dsh-arcgis-scene') return;
       if (!iframeRef.current || event.source !== iframeRef.current.contentWindow) return;
+      if (!runtimeOriginRef.current || event.origin !== runtimeOriginRef.current) return;
       if (msg.type === 'ready') {
         frameReadyRef.current = true;
         setFrameReady(true);
@@ -1299,24 +1398,20 @@ function Workbench({ runtime, sessionId }) {
               ];
         addRuntimeErrors(incoming);
         setRuntimeError(message);
-        reportRuntimeStatus(
+        reportRuntimeEvent(
           'error',
           message,
-          undefined,
           [...revisionErrorsRef.current],
-          [...revisionLogsRef.current]
+          [...revisionLogsRef.current],
+          null
         );
       } else if (msg.type === 'applied') {
-        const errors = [...revisionErrorsRef.current];
+        // A successful apply starts a fresh diagnostics slate: errors left
+        // over from a previous failed HMR update must not fail this revision.
+        revisionErrorsRef.current = [];
         const logs = [...revisionLogsRef.current];
-        if (errors.length) {
-          const message = formatRuntimeErrors(errors);
-          setRuntimeError(errors[0]?.message || message);
-          reportRuntimeStatus('error', message, undefined, errors, logs);
-        } else {
-          setRuntimeError('');
-          reportRuntimeStatus('applied', '', undefined, [], logs, msg.scene || null);
-        }
+        setRuntimeError('');
+        reportRuntimeEvent('applied', '', [], logs, msg.scene || null);
       } else if (msg.type === 'cmd-reply') {
         const pending = pendingCmdsRef.current.get(msg.id);
         if (!pending) return;
@@ -1331,7 +1426,7 @@ function Workbench({ runtime, sessionId }) {
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [reportRuntimeStatus, addRuntimeErrors]);
+  }, [reportRuntimeStatus, addRuntimeErrors, call]);
 
   const runQuickPrint = React.useCallback(
     async (viewId, args, fallback = false) => {
@@ -1411,6 +1506,25 @@ function Workbench({ runtime, sessionId }) {
     pendingBasemapForceRef.current = false;
     syncedSceneRef.current = sceneKey;
     syncedBasemapRef.current = basemapJson;
+    const hmrMark = hmrAppliedRevisionRef.current;
+    if (hmrMark) {
+      if (hmrMark.viewId !== activeViewId || hmrMark.revision <= activeRevision) {
+        hmrAppliedRevisionRef.current = null;
+      }
+    }
+    const hmrApplied =
+      hmrMark &&
+      hmrMark.viewId === activeViewId &&
+      hmrMark.revision === activeRevision;
+    if (hmrApplied) hmrAppliedRevisionRef.current = null;
+    if (hmrApplied && !sceneChanged && !forceBasemap) {
+      // The runtime already applied this revision through HMR; only sync the
+      // bookkeeping, no duplicate reapply command.
+      pendingHmrErrorRef.current = null;
+      revisionErrorsRef.current = [];
+      revisionLogsRef.current = [];
+      return;
+    }
     const pendingHmr = pendingHmrErrorRef.current;
     if (pendingHmr && Date.now() - pendingHmr.at < 15000) {
       pendingHmrErrorRef.current = null;
@@ -1580,7 +1694,7 @@ function Workbench({ runtime, sessionId }) {
           /* polling is best effort */
         }
       }
-      if (alive) timer = setTimeout(tick, 900);
+      if (alive) timer = setTimeout(tick, document.hidden ? 3000 : 900);
     };
     timer = setTimeout(tick, 500);
     return () => {
@@ -1629,6 +1743,7 @@ function Workbench({ runtime, sessionId }) {
         return;
       }
       await call(`/views/${encodeURIComponent(viewId)}`, { method: 'DELETE' });
+      persistedViewStateRef.current.delete(viewId);
       setTabMenu(null);
       refresh();
     } catch (err) {
@@ -1939,7 +2054,7 @@ function Workbench({ runtime, sessionId }) {
                   : activeView?.viewType === 'local-scene'
                     ? 'local'
                     : 'map'
-              )}${activeView?.spatialReference ? `&sr=${encodeURIComponent(activeView.spatialReference)}` : ''}${activeViewId ? `&viewId=${encodeURIComponent(activeViewId)}` : ''}${sessionId ? `&sessionId=${encodeURIComponent(sessionId)}` : ''}`,
+              )}${activeView?.spatialReference ? `&sr=${encodeURIComponent(activeView.spatialReference)}` : ''}${activeViewId ? `&viewId=${encodeURIComponent(activeViewId)}` : ''}${sessionId ? `&sessionId=${encodeURIComponent(sessionId)}` : ''}&parentOrigin=${encodeURIComponent(window.location.origin)}&cmdToken=${encodeURIComponent(cmdTokenRef.current)}`,
             })
           : h(
               'div',
@@ -2114,7 +2229,7 @@ function makeLauncher(runtime, t) {
             /* best effort */
           }
         }
-        if (alive) timer = setTimeout(tick, 1200);
+        if (alive) timer = setTimeout(tick, document.hidden ? 3000 : 1200);
       };
       timer = setTimeout(tick, 600);
       return () => {

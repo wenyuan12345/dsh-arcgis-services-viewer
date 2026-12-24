@@ -84,9 +84,21 @@ export async function signInPortal(config, input = {}) {
   const username = String(input.username || '').trim();
   const password = String(input.password || '');
   const previous = input.id ? config.getPortal(input.id) : null;
-  const effectivePassword = password || previous?.password || '';
+  const sameIdentity = Boolean(
+    previous &&
+      previous.url === url &&
+      String(previous.username || '').trim() === username
+  );
+  const effectivePassword = password || (sameIdentity ? previous?.password || '' : '');
   if (!/^https?:\/\//i.test(url)) throw new Error('Portal 地址必须以 http:// 或 https:// 开头');
-  if (!username || !effectivePassword) throw new Error('请填写 Portal 用户名和密码');
+  if (!username) throw new Error('请填写 Portal 用户名');
+  if (!effectivePassword) {
+    throw new Error(
+      previous && !sameIdentity
+        ? '修改门户地址或用户名后需要重新输入密码'
+        : '请填写 Portal 用户名和密码'
+    );
+  }
   const info = await portal.signIn({ url, username, password: effectivePassword });
   const profile = config.upsertPortal({
     ...(previous || {}),
@@ -132,13 +144,18 @@ export function savePortal(config, input = {}) {
   if (!/^https?:\/\//i.test(url)) throw new Error('Portal 地址必须以 http:// 或 https:// 开头');
   if (!username) throw new Error('请填写 Portal 用户名');
   const previous = input.id ? config.getPortal(input.id) : null;
+  const sameIdentity = Boolean(
+    previous &&
+      previous.url === url &&
+      String(previous.username || '').trim() === username
+  );
+  const password = String(input.password || '') || (sameIdentity ? previous?.password || '' : '');
   const profile = config.upsertPortal({
-    ...(previous || {}),
     ...(input.id ? { id: input.id } : {}),
     name: String(input.name || previous?.name || url).trim(),
     url,
     username,
-    password: String(input.password || previous?.password || ''),
+    password,
     makeActive: input.makeActive === true || !config.get().activePortal,
   });
   return {

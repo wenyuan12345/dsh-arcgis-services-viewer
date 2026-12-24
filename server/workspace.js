@@ -189,6 +189,11 @@ export class ViewerWorkspace {
     this.viewsDir = path.join(this.rootDir, 'views');
     this.stateFile = path.join(this.rootDir, 'state.json');
     this.initialized = false;
+    this.stateCache = null;
+  }
+
+  invalidateState() {
+    this.stateCache = null;
   }
 
   init() {
@@ -206,6 +211,7 @@ export class ViewerWorkspace {
       this.setActiveView(first.id);
     }
     this.initialized = true;
+    this.invalidateState();
     return this;
   }
 
@@ -277,7 +283,7 @@ export class ViewerWorkspace {
     };
   }
 
-  writeScene(id, scene) {
+  writeScene(id, scene, { backup = true } = {}) {
     const viewId = this.assertViewId(id);
     if (!this.viewExists(viewId)) throw new Error(`视图不存在：${viewId}`);
     writeJsonFile(path.join(this.taskDir(viewId), 'scene.json'), {
@@ -289,7 +295,8 @@ export class ViewerWorkspace {
       basemap: scene.basemap && typeof scene.basemap === 'object' ? scene.basemap : null,
       view: scene.view && typeof scene.view === 'object' ? scene.view : null,
       layers: Array.isArray(scene.layers) ? scene.layers : [],
-    });
+    }, { backup });
+    this.invalidateState();
     return this.getView(viewId);
   }
 
@@ -335,6 +342,7 @@ export class ViewerWorkspace {
     const viewId = this.assertViewId(id);
     if (!this.viewExists(viewId)) throw new Error(`视图不存在：${viewId}`);
     writeJsonFile(this.stateFile, { activeViewId: viewId });
+    this.invalidateState();
     return viewId;
   }
 
@@ -394,6 +402,7 @@ export class ViewerWorkspace {
       fs.writeFileSync(paintFile, INITIAL_PAINT_CODE, 'utf8');
     }
     if (activate) this.setActiveView(id);
+    this.invalidateState();
     return this.getView(id);
   }
 
@@ -446,6 +455,7 @@ export class ViewerWorkspace {
       updatedAt: nowIso(),
     };
     writeJsonFile(path.join(this.taskDir(viewId), 'view.json'), next);
+    this.invalidateState();
     return this.getView(viewId);
   }
 
@@ -459,6 +469,7 @@ export class ViewerWorkspace {
     if (state.activeViewId === viewId) {
       this.setActiveView(this.listViews()[0].id);
     }
+    this.invalidateState();
     return this.state();
   }
 
@@ -485,10 +496,16 @@ export class ViewerWorkspace {
     const viewId = this.assertViewId(id);
     if (!this.viewExists(viewId)) throw new Error(`视图不存在：${viewId}`);
     const scene = this.readScene(viewId);
-    scene.view = viewState && typeof viewState === 'object' ? viewState : null;
+    const nextView = viewState && typeof viewState === 'object' ? viewState : null;
+    // Unchanged camera/extent is common (periodic persistence ticks); skip the
+    // disk write entirely in that case.
+    if (JSON.stringify(scene.view ?? null) === JSON.stringify(nextView)) {
+      return this.getView(viewId);
+    }
+    scene.view = nextView;
     // View camera/extent is runtime persistence, not a workspace revision:
     // updating it must not trigger a runtime sync/reload loop.
-    this.writeScene(viewId, scene);
+    this.writeScene(viewId, scene, { backup: false });
     return this.getView(viewId);
   }
 
@@ -522,6 +539,7 @@ export class ViewerWorkspace {
     }
     // Metadata hydration must not bump the view revision (no runtime reload loop).
     writeJsonFile(path.join(this.taskDir(id), 'scene.json'), scene);
+    this.invalidateState();
     return layer;
   }
 
@@ -682,6 +700,7 @@ export class ViewerWorkspace {
       updatedAt: nowIso(),
     };
     writeJsonFile(this.runtimeStatusPath(id), next, { backup: false });
+    this.invalidateState();
     return next;
   }
 
@@ -728,6 +747,7 @@ export class ViewerWorkspace {
     delete next.camera;
     delete next.extent;
     writeJsonFile(path.join(this.taskDir(id), 'view.json'), next);
+    this.invalidateState();
     return this.getView(id);
   }
 
@@ -785,10 +805,11 @@ export class ViewerWorkspace {
   }
 
   state() {
+    if (this.stateCache) return this.stateCache;
     const state = this.readState();
     const views = this.listViews();
     const activeViewId = state.activeViewId || views[0]?.id || '';
-    return {
+    this.stateCache = {
       ok: true,
       workspace: this.rootDir,
       activeViewId,
@@ -807,5 +828,6 @@ export class ViewerWorkspace {
       })),
       view: activeViewId ? this.getView(activeViewId) : null,
     };
+    return this.stateCache;
   }
 }

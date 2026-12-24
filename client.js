@@ -1008,6 +1008,17 @@ ${item.stack}` : ""}`
   function safeFileName(value, fallback = "print") {
     return String(value || fallback).replace(/[\\/:*?"<>|]+/g, "_").trim().slice(0, 80) || fallback;
   }
+  function makeCommandToken() {
+    try {
+      if (globalThis.crypto?.getRandomValues) {
+        const bytes = new Uint8Array(16);
+        globalThis.crypto.getRandomValues(bytes);
+        return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+      }
+    } catch {
+    }
+    return `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
+  }
   function downloadOutput(viewId, output, sessionId = "") {
     if (!output?.name) return;
     const anchor = document.createElement("a");
@@ -1349,6 +1360,13 @@ ${item.stack}` : ""}`
       }),
       "\u5E95\u56FE\u8BBE\u7F6E\u5DF2\u4FDD\u5B58"
     );
+    const clearTiandituToken = () => act(
+      () => api("/config/viewer", {
+        method: "POST",
+        body: JSON.stringify({ clearTiandituToken: true })
+      }),
+      "\u5DF2\u6062\u590D\u5185\u7F6E\u9ED8\u8BA4 Token"
+    );
     const portals = config?.portals || [];
     return h(
       React.Fragment,
@@ -1642,12 +1660,17 @@ ${item.stack}` : ""}`
           h(
             "div",
             { className: "dsh-arcgis-field" },
-            h("label", null, "\u5929\u5730\u56FE\u6D4F\u89C8\u5668\u7AEF Token\uFF08\u7559\u7A7A\u6CBF\u7528\uFF09"),
+            h("label", null, "\u5929\u5730\u56FE\u6D4F\u89C8\u5668\u7AEF Token\uFF08\u7559\u7A7A\u4FDD\u6301\u5F53\u524D\uFF09"),
             h("input", {
               value: viewerForm.tiandituToken,
-              placeholder: config?.viewer?.hasTiandituToken ? "\u5DF2\u914D\u7F6E" : "\u53EF\u9009",
+              placeholder: config?.viewer?.hasTiandituToken ? "\u5DF2\u914D\u7F6E\u81EA\u5B9A\u4E49 Token\uFF0C\u8F93\u5165\u65B0\u503C\u53EF\u66FF\u6362" : "\u5F53\u524D\u4F7F\u7528\u5185\u7F6E\u9ED8\u8BA4 Token\uFF0C\u53EF\u9009\u586B\u81EA\u5B9A\u4E49 Token",
               onChange: (e) => setViewerForm({ ...viewerForm, tiandituToken: e.target.value })
-            })
+            }),
+            h(
+              "div",
+              { className: "dsh-arcgis-muted" },
+              config?.viewer?.hasTiandituToken ? "\u5DF2\u4F7F\u7528\u81EA\u5B9A\u4E49 Token" : "\u4F7F\u7528\u5185\u7F6E\u9ED8\u8BA4 Token"
+            )
           )
         ),
         h(
@@ -1663,6 +1686,16 @@ ${item.stack}` : ""}`
         h(
           "div",
           { className: "dsh-arcgis-row" },
+          config?.viewer?.hasTiandituToken ? h(
+            "button",
+            {
+              type: "button",
+              className: "dsh-arcgis-btn",
+              style: { flex: "none" },
+              onClick: clearTiandituToken
+            },
+            "\u6062\u590D\u5185\u7F6E\u9ED8\u8BA4 Token"
+          ) : null,
           h(
             "button",
             {
@@ -1785,12 +1818,24 @@ ${item.stack}` : ""}`
     const processingJobsRef = React.useRef(/* @__PURE__ */ new Set());
     const stateRef = React.useRef(null);
     const processJobRef = React.useRef(null);
+    const cmdTokenRef = React.useRef("");
+    if (!cmdTokenRef.current) cmdTokenRef.current = makeCommandToken();
+    const runtimeOriginRef = React.useRef("");
+    const persistedViewStateRef = React.useRef(/* @__PURE__ */ new Map());
+    const hmrAppliedRevisionRef = React.useRef(null);
     const activeViewId = state?.activeViewId || "";
     const activeView = state?.view || null;
     const activeSpatialReference = activeView?.spatialReference ?? "";
     const activeRevision = activeView?.revision || 0;
     const activeBasemapId = activeView?.basemap?.id || "none";
     const runtimeUrl = state?.runtimeUrl || "";
+    let runtimeOrigin = "";
+    try {
+      runtimeOrigin = runtimeUrl ? new URL(runtimeUrl).origin : "";
+    } catch {
+      runtimeOrigin = "";
+    }
+    runtimeOriginRef.current = runtimeOrigin;
     stateRef.current = state;
     activeViewIdRef.current = activeViewId;
     activeRevisionRef.current = activeRevision;
@@ -1838,13 +1883,28 @@ ${item.stack}` : ""}`
           reject(new Error("\u5730\u56FE\u8FD0\u884C\u65F6\u5C1A\u672A\u5C31\u7EEA"));
           return;
         }
+        const targetOrigin = runtimeOriginRef.current;
+        if (!targetOrigin) {
+          reject(new Error("\u5730\u56FE\u8FD0\u884C\u65F6\u5730\u5740\u65E0\u6548"));
+          return;
+        }
         const id = `cmd-${commandSeq += 1}`;
         const timer = setTimeout(() => {
           pendingCmdsRef.current.delete(id);
           reject(new Error(`\u8FD0\u884C\u65F6\u547D\u4EE4\u8D85\u65F6\uFF1A${cmd}`));
         }, timeoutMs);
         pendingCmdsRef.current.set(id, { resolve, reject, timer });
-        win.postMessage({ source: "dsh-arcgis-shell", type: "cmd", id, cmd, args }, "*");
+        win.postMessage(
+          {
+            source: "dsh-arcgis-shell",
+            type: "cmd",
+            id,
+            cmd,
+            args,
+            token: cmdTokenRef.current
+          },
+          targetOrigin
+        );
       });
     }, []);
     const persistViewState = React.useCallback(
@@ -1859,10 +1919,13 @@ ${item.stack}` : ""}`
             camera: state2.camera || null
           };
           if (!next.extent && !next.camera) return false;
+          const fingerprint = JSON.stringify(next);
+          if (persistedViewStateRef.current.get(viewId) === fingerprint) return true;
           await call(`/views/${encodeURIComponent(viewId)}/view`, {
             method: "POST",
             body: JSON.stringify({ state: next })
           });
+          persistedViewStateRef.current.set(viewId, fingerprint);
           return true;
         } catch {
           return false;
@@ -1890,7 +1953,7 @@ ${item.stack}` : ""}`
         } catch (err) {
           if (alive) setError(err?.message || String(err));
         } finally {
-          if (alive) timer = setTimeout(load, 1e3);
+          if (alive) timer = setTimeout(load, document.hidden ? 3e3 : 1e3);
         }
       };
       load();
@@ -1913,6 +1976,7 @@ ${item.stack}` : ""}`
       syncedBasemapRef.current = "";
       pendingBasemapForceRef.current = false;
       pendingHmrErrorRef.current = null;
+      hmrAppliedRevisionRef.current = null;
       revisionErrorsRef.current = [];
       revisionLogsRef.current = [];
       setRuntimeError("");
@@ -1923,10 +1987,29 @@ ${item.stack}` : ""}`
       pendingCmdsRef.current.clear();
     }, [activeViewId, activeSpatialReference]);
     React.useEffect(() => {
+      const reportRuntimeEvent = async (status, message, errors, logs, scene) => {
+        const targetViewId = activeViewIdRef.current;
+        if (!targetViewId) return;
+        let revision = syncedRevisionRef.current || activeRevisionRef.current;
+        try {
+          const data = await call("/state");
+          if (activeViewIdRef.current !== targetViewId) return;
+          if (data?.activeViewId === targetViewId) {
+            const incoming = Number(data?.view?.revision) || 0;
+            if (incoming > revision) {
+              hmrAppliedRevisionRef.current = { viewId: targetViewId, revision: incoming };
+              revision = incoming;
+            }
+          }
+        } catch {
+        }
+        reportRuntimeStatus(status, message, revision, errors, logs, scene);
+      };
       const onMessage = (event) => {
         const msg = event.data;
         if (!msg || msg.source !== "dsh-arcgis-scene") return;
         if (!iframeRef.current || event.source !== iframeRef.current.contentWindow) return;
+        if (!runtimeOriginRef.current || event.origin !== runtimeOriginRef.current) return;
         if (msg.type === "ready") {
           frameReadyRef.current = true;
           setFrameReady(true);
@@ -1960,24 +2043,18 @@ ${item.stack}` : ""}`
           ];
           addRuntimeErrors(incoming);
           setRuntimeError(message);
-          reportRuntimeStatus(
+          reportRuntimeEvent(
             "error",
             message,
-            void 0,
             [...revisionErrorsRef.current],
-            [...revisionLogsRef.current]
+            [...revisionLogsRef.current],
+            null
           );
         } else if (msg.type === "applied") {
-          const errors = [...revisionErrorsRef.current];
+          revisionErrorsRef.current = [];
           const logs = [...revisionLogsRef.current];
-          if (errors.length) {
-            const message = formatRuntimeErrors(errors);
-            setRuntimeError(errors[0]?.message || message);
-            reportRuntimeStatus("error", message, void 0, errors, logs);
-          } else {
-            setRuntimeError("");
-            reportRuntimeStatus("applied", "", void 0, [], logs, msg.scene || null);
-          }
+          setRuntimeError("");
+          reportRuntimeEvent("applied", "", [], logs, msg.scene || null);
         } else if (msg.type === "cmd-reply") {
           const pending = pendingCmdsRef.current.get(msg.id);
           if (!pending) return;
@@ -1992,7 +2069,7 @@ ${item.stack}` : ""}`
       };
       window.addEventListener("message", onMessage);
       return () => window.removeEventListener("message", onMessage);
-    }, [reportRuntimeStatus, addRuntimeErrors]);
+    }, [reportRuntimeStatus, addRuntimeErrors, call]);
     const runQuickPrint = React.useCallback(
       async (viewId, args, fallback = false) => {
         const wanted = String(args.format || "png").toLowerCase();
@@ -2065,6 +2142,20 @@ ${item.stack}` : ""}`
       pendingBasemapForceRef.current = false;
       syncedSceneRef.current = sceneKey;
       syncedBasemapRef.current = basemapJson;
+      const hmrMark = hmrAppliedRevisionRef.current;
+      if (hmrMark) {
+        if (hmrMark.viewId !== activeViewId || hmrMark.revision <= activeRevision) {
+          hmrAppliedRevisionRef.current = null;
+        }
+      }
+      const hmrApplied = hmrMark && hmrMark.viewId === activeViewId && hmrMark.revision === activeRevision;
+      if (hmrApplied) hmrAppliedRevisionRef.current = null;
+      if (hmrApplied && !sceneChanged && !forceBasemap) {
+        pendingHmrErrorRef.current = null;
+        revisionErrorsRef.current = [];
+        revisionLogsRef.current = [];
+        return;
+      }
       const pendingHmr = pendingHmrErrorRef.current;
       if (pendingHmr && Date.now() - pendingHmr.at < 15e3) {
         pendingHmrErrorRef.current = null;
@@ -2226,7 +2317,7 @@ ${item.stack}` : ""}`
           } catch {
           }
         }
-        if (alive) timer = setTimeout(tick, 900);
+        if (alive) timer = setTimeout(tick, document.hidden ? 3e3 : 900);
       };
       timer = setTimeout(tick, 500);
       return () => {
@@ -2265,6 +2356,7 @@ ${item.stack}` : ""}`
           return;
         }
         await call(`/views/${encodeURIComponent(viewId)}`, { method: "DELETE" });
+        persistedViewStateRef.current.delete(viewId);
         setTabMenu(null);
         refresh();
       } catch (err) {
@@ -2540,7 +2632,7 @@ ${item.stack}` : ""}`
             title: "ArcGIS \u5730\u56FE",
             src: `${runtimeUrl}?mode=${encodeURIComponent(
               activeView?.viewType === "global-scene" ? "global" : activeView?.viewType === "local-scene" ? "local" : "map"
-            )}${activeView?.spatialReference ? `&sr=${encodeURIComponent(activeView.spatialReference)}` : ""}${activeViewId ? `&viewId=${encodeURIComponent(activeViewId)}` : ""}${sessionId ? `&sessionId=${encodeURIComponent(sessionId)}` : ""}`
+            )}${activeView?.spatialReference ? `&sr=${encodeURIComponent(activeView.spatialReference)}` : ""}${activeViewId ? `&viewId=${encodeURIComponent(activeViewId)}` : ""}${sessionId ? `&sessionId=${encodeURIComponent(sessionId)}` : ""}&parentOrigin=${encodeURIComponent(window.location.origin)}&cmdToken=${encodeURIComponent(cmdTokenRef.current)}`
           }) : h(
             "div",
             { className: "dsh-arcgis-map-placeholder" },
@@ -2698,7 +2790,7 @@ ${item.stack}` : ""}`
             } catch {
             }
           }
-          if (alive) timer = setTimeout(tick, 1200);
+          if (alive) timer = setTimeout(tick, document.hidden ? 3e3 : 1200);
         };
         timer = setTimeout(tick, 600);
         return () => {
