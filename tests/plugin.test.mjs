@@ -33,6 +33,40 @@ async function startServer(handler) {
   return { server, base: `http://127.0.0.1:${server.address().port}` };
 }
 
+// 与 DSH 工具输出校验一致的 lossless JSON 检查：拒绝 undefined、NaN/Infinity、-0、
+// 非 plain 对象、稀疏数组、symbol 键和循环引用。
+function isLosslessJson(value, seen = new Set()) {
+  if (value === null) return true;
+  const type = typeof value;
+  if (type === 'string' || type === 'boolean') return true;
+  if (type === 'number') return Number.isFinite(value) && !Object.is(value, -0);
+  if (type !== 'object') return false;
+  if (seen.has(value)) return false;
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      if (Object.getPrototypeOf(value) !== Array.prototype) return false;
+      if (Reflect.ownKeys(value).length !== value.length + 1) return false;
+      for (let i = 0; i < value.length; i += 1) {
+        if (!Object.prototype.hasOwnProperty.call(value, i)) return false;
+        if (!isLosslessJson(value[i], seen)) return false;
+      }
+      return true;
+    }
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    for (const key of Reflect.ownKeys(value)) {
+      if (typeof key !== 'string') return false;
+      const desc = Object.getOwnPropertyDescriptor(value, key);
+      if (!desc?.enumerable) return false;
+      if (!isLosslessJson(value[key], seen)) return false;
+    }
+    return true;
+  } finally {
+    seen.delete(value);
+  }
+}
+
 test('workspace: 默认视图、图层持久化和损坏回退', () => {
   const dir = tempDir('dsh-arcgis-ws-');
   try {
@@ -207,7 +241,14 @@ test('host plugin: 注册工具并把图层写入工作空间', async () => {
         JSON.stringify({
           name: 'World',
           spatialReference: { wkid: 3857 },
-          layers: [{ id: 0, name: 'Cities' }],
+          initialExtent: {
+            xmin: -117.22,
+            ymin: 34.04,
+            xmax: -117.16,
+            ymax: 34.08,
+            spatialReference: { wkid: 4326 },
+          },
+          layers: [{ id: 0, name: 'Cities', minScale: 150000 }],
         })
       );
       return;
@@ -219,6 +260,8 @@ test('host plugin: 注册工具并把图层写入工作空间', async () => {
           name: 'Cities',
           type: 'Feature Layer',
           objectIdField: 'OBJECTID',
+          minScale: 150000,
+          maxScale: 0,
           fields: [
             { name: 'OBJECTID', type: 'esriFieldTypeOID' },
             { name: 'NAME', type: 'esriFieldTypeString', alias: '名称' },
@@ -348,6 +391,23 @@ test('host plugin: 注册工具并把图层写入工作空间', async () => {
     assert.match(promptSections[0].text, /场景快照/);
     assert.match(promptSections[0].text, /spatialReference/);
     assert.match(promptSections[0].text, /arcgis_print_view/);
+    assert.match(promptSections[0].text, /超出可见比例尺/);
+    assert.match(promptSections[0].text, /1\+1 模式/);
+    assert.match(promptSections[0].text, /默认只调用 1 次/);
+    assert.match(promptSections[0].text, /第一次就把完整设计一次写完/);
+    assert.match(promptSections[0].text, /总计不超过 2 次/);
+    assert.match(promptSections[0].text, /cua_run_code/);
+    assert.match(promptSections[0].text, /像素级校准/);
+    assert.match(promptSections[0].text, /不包含 \\?`paint\.js\\?` 添加的 DOM 叠加层/);
+    assert.match(promptSections[0].text, /只能用 \\?`arcgis_write_paint\\?`/);
+    // 没有 runtime 状态时 get_view_info 不能返回 null 的可选对象字段，且输出必须是 lossless JSON。
+    const earlyViewInfoTool = tools.find((tool) => tool.name === 'arcgis_get_view_info');
+    const earlyViewInfo = await earlyViewInfoTool.execute({}, { agent: { id: 'session-early' } });
+    assert.equal(earlyViewInfo.ok, true);
+    assert.equal('portalItem' in earlyViewInfo, false);
+    assert.equal('runtimeStatus' in earlyViewInfo, false);
+    assert.equal('runtimeScene' in earlyViewInfo, false);
+    assert.equal(isLosslessJson(earlyViewInfo), true);
     const names = tools.map((tool) => tool.name);
     assert.ok(names.includes('arcgis_ping'));
     assert.ok(names.includes('arcgis_describe_service'));
@@ -396,6 +456,13 @@ test('host plugin: 注册工具并把图层写入工作空间', async () => {
     const info = await describe.execute({ service: `${mock.base}/MapServer` });
     assert.equal(info.endpoint, 'MapServer');
     assert.equal(info.layers[0].name, 'Cities');
+    assert.equal(info.layers[0].minScale, 150000);
+    assert.equal(info.layers[0].effectiveMinScale, 150000);
+    assert.equal(info.layers[0].effectiveMaxScale, 0);
+    assert.match(info.message, /超出 1:150000 不显示/);
+    assert.equal(info.initialExtent.xmin, -117.22);
+    assert.equal(info.initialExtent.spatialReference, 4326);
+    assert.equal(isLosslessJson(info), true);
 
     const add = tools.find((tool) => tool.name === 'arcgis_add_layer');
     const added = await add.execute({ service: `${mock.base}/MapServer`, title: 'World Layer' });
@@ -404,6 +471,10 @@ test('host plugin: 注册工具并把图层写入工作空间', async () => {
     assert.equal(added.view.layers.length, 1);
     assert.deepEqual(added.layer.fields, ['OBJECTID', 'NAME']);
     assert.equal(added.layer.objectIdField, 'OBJECTID');
+    assert.equal(added.layer.minScale, 150000);
+    assert.equal(added.layer.initialExtent.xmin, -117.22);
+    assert.equal(added.view.layers[0].initialExtent.spatialReference, 4326);
+    assert.equal(isLosslessJson(added), true);
 
     const list = tools.find((tool) => tool.name === 'arcgis_list_layers');
     const listed = await list.execute({});
@@ -426,6 +497,7 @@ test('host plugin: 注册工具并把图层写入工作空间', async () => {
     assert.match(viewInfo.message, /视图目录：/);
     assert.match(viewInfo.message, /字段：OBJECTID, NAME/);
     assert.match(viewInfo.message, /arcgis_query_layer/);
+    assert.equal(isLosslessJson(viewInfo), true);
 
     const queryLayerTool = tools.find((tool) => tool.name === 'arcgis_query_layer');
     const sampled = await queryLayerTool.execute({ sublayer: '0' });
@@ -591,7 +663,7 @@ test('host plugin: 注册工具并把图层写入工作空间', async () => {
         mode: 'map',
         view: {
           spatialReference: 3857,
-          scale: 120000,
+          scale: 5000000,
           extent: { xmin: 1, ymin: 2, xmax: 3, ymax: 4 },
         },
         basemap: 'none',
@@ -603,6 +675,9 @@ test('host plugin: 注册工具并把图层写入工作空间', async () => {
             kind: 'dynamic',
             visible: true,
             opacity: 1,
+            minScale: 150000,
+            maxScale: 0,
+            outOfScale: true,
             supportsDynamicLayers: true,
             rendererType: 'simple',
             rendererSummary: 'simple',
@@ -612,6 +687,9 @@ test('host plugin: 注册工具并把图层写入工作空间', async () => {
                 sublayerId: 0,
                 name: 'Cities',
                 visible: true,
+                minScale: 150000,
+                maxScale: 0,
+                outOfScale: true,
                 rendererType: 'unique-value',
                 rendererSummary: 'unique-value',
                 labelingCount: 1,
@@ -654,10 +732,15 @@ test('host plugin: 注册工具并把图层写入工作空间', async () => {
       assert.match(paintOk.message, /当前场景快照/);
       assert.match(paintOk.message, /renderer=unique-value/);
       assert.match(paintOk.message, /1 组标注/);
+      assert.match(paintOk.message, /不要向用户声称图层已显示/);
+      assert.match(paintOk.message, /超出可见比例尺：当前 1:5000000，需放大到 1:150000 以内/);
       const infoWithScene = await viewInfoTool.execute({}, execA);
       assert.equal(infoWithScene.runtimeScene.layers[0].sublayers[0].rendererType, 'unique-value');
       assert.match(infoWithScene.message, /当前场景快照（运行时实时状态）/);
       assert.match(infoWithScene.message, /renderer=unique-value/);
+      assert.match(infoWithScene.message, /超出可见比例尺/);
+      const listedWithScene = await list.execute({}, execA);
+      assert.match(listedWithScene.message, /可见性警告/);
     } finally {
       await new Promise((resolve) => api.server.close(resolve));
     }
@@ -1150,6 +1233,14 @@ test('runtime-template: 使用完整 @arcgis/core 与 Vite HMR', () => {
   assert.match(source, /async function syncViewCompat\(viewData, \{ forceBasemap = false \} = \{\}\)/);
   assert.match(source, /basemapMissing/);
   assert.match(source, /args\.forceBasemap === true/);
+  assert.match(source, /function isOutOfVisibleScale\(layer, scale = view\.scale\)/);
+  assert.match(source, /outOfScale: isOutOfVisibleScale\(layer\)/);
+  assert.match(source, /function extentFromSpec\(spec\)/);
+  assert.match(source, /async function zoomToLayerExtent\(layer, mode, initialExtent\)/);
+  assert.match(source, /extentFromSpec\(initialExtent\) \|\| layer\.initialExtent \|\| layer\.fullExtent/);
+  assert.match(source, /nextScale = minScale \* 0\.8/);
+  assert.match(source, /await view\.goTo\(\{ center, scale: nextScale \}\)/);
+  assert.match(source, /if \(zoom\) zoomToLayerExtent\(layer, mode, initialExtent\)/);
   assert.match(source, /ctx\.log|log: \(\.\.\.args\)/);
   const pluginSource = fs.readFileSync(path.join(ROOT, 'src', 'plugin.js'), 'utf8');
   assert.match(pluginSource, /pendingBasemapForceRef/);

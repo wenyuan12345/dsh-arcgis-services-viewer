@@ -894,6 +894,23 @@ function extentSummary(extent) {
   return { xmin: r(extent.xmin), ymin: r(extent.ymin), xmax: r(extent.xmax), ymax: r(extent.ymax) };
 }
 
+// 图层可见比例尺：minScale 是缩得最远还能显示的比例尺（view.scale > minScale 时隐藏），
+// maxScale 是放得最大还能显示的比例尺（view.scale < maxScale 时隐藏）；0 表示不限制。
+function scaleRangeOf(layer) {
+  const minScale = Number(layer?.minScale) > 0 ? Number(layer.minScale) : 0;
+  const maxScale = Number(layer?.maxScale) > 0 ? Number(layer.maxScale) : 0;
+  return { minScale, maxScale };
+}
+
+function isOutOfVisibleScale(layer, scale = view.scale) {
+  const current = Number(scale) || 0;
+  if (current <= 0) return false;
+  const { minScale, maxScale } = scaleRangeOf(layer);
+  if (minScale > 0 && current > minScale) return true;
+  if (maxScale > 0 && current < maxScale) return true;
+  return false;
+}
+
 function describeForScene(layer) {
   const isSublayer = Boolean(
     layer &&
@@ -923,6 +940,7 @@ function describeForScene(layer) {
       opacity: typeof layer.opacity === 'number' ? layer.opacity : 1,
       minScale: layer.minScale ?? 0,
       maxScale: layer.maxScale ?? 0,
+      outOfScale: isOutOfVisibleScale(layer),
       geometryType: layer.geometryType ?? null,
       rendererType: layer.renderer?.type ?? null,
       rendererSummary: rendererSummary(layer.renderer),
@@ -945,6 +963,7 @@ function describeForScene(layer) {
     opacity: typeof layer.opacity === 'number' ? layer.opacity : 1,
     minScale: layer.minScale ?? 0,
     maxScale: layer.maxScale ?? 0,
+    outOfScale: isOutOfVisibleScale(layer),
     loadStatus: layer.loadStatus || null,
     loadError: layer.loadError?.message || null,
     rendererType: layer.renderer?.type ?? null,
@@ -990,6 +1009,9 @@ function describeForScene(layer) {
       geometryType: s.geometryType ?? null,
       visible: s.visible !== false,
       opacity: typeof s.opacity === 'number' ? s.opacity : 1,
+      minScale: s.minScale ?? 0,
+      maxScale: s.maxScale ?? 0,
+      outOfScale: isOutOfVisibleScale(s),
       rendererType: s.renderer?.type ?? null,
       rendererSummary: rendererSummary(s.renderer),
       labelingCount: s.labelingInfo?.length ?? 0,
@@ -1412,12 +1434,66 @@ function layerMatchesUrl(layer, normalized, collectionId) {
   return `${direct}/${layer.layerId}` === normalized;
 }
 
+function extentFromSpec(spec) {
+  if (!spec || typeof spec !== 'object') return null;
+  const xmin = Number(spec.xmin);
+  const ymin = Number(spec.ymin);
+  const xmax = Number(spec.xmax);
+  const ymax = Number(spec.ymax);
+  if (![xmin, ymin, xmax, ymax].every(Number.isFinite)) return null;
+  const wkid =
+    Number(spec.spatialReference?.latestWkid ?? spec.spatialReference?.wkid ?? spec.spatialReference) || null;
+  try {
+    return new Extent({
+      xmin,
+      ymin,
+      xmax,
+      ymax,
+      ...(wkid ? { spatialReference: { wkid } } : {}),
+    });
+  } catch {
+    return null;
+  }
+}
+
+// 缩放不阻塞命令返回：地图隐藏/后台时 goTo 可能长时间不 settle。
+// 体素常带垂直夸张，按 2D 范围贴近缩放会把整块体渲染铺满甚至裁切，留一点余量。
+// 如果图层带 minScale / maxScale，定位到全范围后超出可见比例尺时，
+// 再把视图夹到图层允许的比例尺范围（保持中心不变）。
+async function zoomToLayerExtent(layer, mode, initialExtent) {
+  if (!layer) return;
+  const base = extentFromSpec(initialExtent) || layer.initialExtent || layer.fullExtent;
+  if (!base) return;
+  const target = mode === 'voxel' && base.clone ? base.clone().expand(1.6) : base;
+  try {
+    await view.goTo(target);
+  } catch {
+    return;
+  }
+  if (MODE !== 'map' || !isOutOfVisibleScale(layer, view.scale)) return;
+  const { minScale, maxScale } = scaleRangeOf(layer);
+  const current = Number(view.scale) || 0;
+  const center = target.center || target.extent?.center || view.center;
+  if (!center) return;
+  let nextScale = 0;
+  if (minScale > 0 && current > minScale) nextScale = minScale * 0.8;
+  else if (maxScale > 0 && current < maxScale) nextScale = maxScale * 1.25;
+  if (minScale > 0 && maxScale > 0 && nextScale < maxScale) nextScale = maxScale * 1.25;
+  if (!(nextScale > 0)) return;
+  try {
+    await view.goTo({ center, scale: nextScale });
+  } catch {
+    /* 夹取失败时保留 fullExtent 视图 */
+  }
+}
+
 async function addLayer(
   {
     url,
     title,
     kind = 'auto',
     zoom = true,
+    initialExtent,
     outFields,
     token,
     sublayers,
@@ -1455,15 +1531,7 @@ async function addLayer(
     ? null
     : map.layers.toArray().find((l) => layerMatchesUrl(l, normalized, collectionId));
   if (existing) {
-    if (zoom && existing.fullExtent) {
-      // 缩放不阻塞命令返回：地图隐藏/后台时 goTo 可能长时间不 settle。
-      // 体素常带垂直夸张，按 2D 范围贴近缩放会把整块体渲染铺满甚至裁切，留一点余量。
-      const target =
-        layerKind(existing) === 'voxel' && existing.fullExtent.clone
-          ? existing.fullExtent.clone().expand(1.6)
-          : existing.fullExtent;
-      view.goTo(target).catch(() => {});
-    }
+    if (zoom) zoomToLayerExtent(existing, layerKind(existing), initialExtent).catch(() => {});
     return describeLayer(existing);
   }
 
@@ -1681,15 +1749,7 @@ async function addLayer(
   if (key) layerKeys.set(key, layer);
   reportLayerMetadata({ id, key, url, title, kind: mode }, layer).catch(() => {});
 
-  if (zoom && layer.fullExtent) {
-    // 缩放不阻塞命令返回：地图隐藏/后台时 goTo 可能长时间不 settle。
-    // 体素常带垂直夸张，按 2D 范围贴近缩放会把整块体渲染铺满甚至裁切，留一点余量。
-    const target =
-      mode === 'voxel' && layer.fullExtent.clone
-        ? layer.fullExtent.clone().expand(1.6)
-        : layer.fullExtent;
-    view.goTo(target).catch(() => {});
-  }
+  if (zoom) zoomToLayerExtent(layer, mode, initialExtent).catch(() => {});
 
   // 新图层到位后重新应用用户代码，让样式立刻生效（只等 paint 执行，不等画面）
   if (reapply) await applyNow(activeModule);

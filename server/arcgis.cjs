@@ -200,6 +200,8 @@ function normalizeLayer(d) {
     parentLayerId: d.parentLayerId ?? -1,
     minScale: d.minScale ?? 0,
     maxScale: d.maxScale ?? 0,
+    effectiveMinScale: d.effectiveMinScale ?? d.minScale ?? 0,
+    effectiveMaxScale: d.effectiveMaxScale ?? d.maxScale ?? 0,
     capabilities: Array.isArray(d.capabilities)
       ? d.capabilities.join(',')
       : d.capabilities || '',
@@ -241,10 +243,24 @@ function basicLayer(l) {
     parentLayerId: l.parentLayerId ?? -1,
     minScale: l.minScale ?? 0,
     maxScale: l.maxScale ?? 0,
+    effectiveMinScale: l.effectiveMinScale ?? l.minScale ?? 0,
+    effectiveMaxScale: l.effectiveMaxScale ?? l.maxScale ?? 0,
     // 没有明细时按类型做保守判断，实际能否建成 FeatureLayer 由加载时的 load() 确认
     canBeFeatureLayer: l.type === 'Feature Layer',
     detailOmitted: true,
   };
+}
+
+function extentInfo(extent) {
+  if (!extent || typeof extent !== 'object') return null;
+  const xmin = Number(extent.xmin);
+  const ymin = Number(extent.ymin);
+  const xmax = Number(extent.xmax);
+  const ymax = Number(extent.ymax);
+  if (![xmin, ymin, xmax, ymax].every(Number.isFinite)) return null;
+  const wkid =
+    Number(extent.spatialReference?.latestWkid ?? extent.spatialReference?.wkid) || null;
+  return { xmin, ymin, xmax, ymax, ...(wkid ? { spatialReference: wkid } : {}) };
 }
 
 // 服务入口：优先 MapServer（能整幅叠加、能 DynamicLayers），
@@ -395,6 +411,8 @@ async function describeService(source, serviceName, { layerId, serviceUrl } = {}
           ymax: data.fullExtent.ymax,
         }
       : null,
+    // 服务的默认初始视野；fullExtent 可能被离群点拉大，自动定位优先用它
+    initialExtent: extentInfo(data.initialExtent),
     capabilities,
     supportsDynamicLayers: Boolean(data.supportsDynamicLayers),
     supportsQuery: capabilities.split(',').includes('Query'),

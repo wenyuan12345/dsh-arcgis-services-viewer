@@ -2,6 +2,30 @@
 
 All notable changes to `dsh-arcgis-services-viewer` are documented in this file.
 
+## 0.18.8
+
+- Tighten the styling prompt to the "1+1" mode: write the complete design in the first `arcgis_write_paint` call, allow at most one visual check, and at most one corrective rewrite (total writes <= 2).
+- Align the general styling guidance so complete designs are written in one pass instead of incrementally refreshing step by step.
+
+## 0.18.7
+
+- Add prompt convergence rules for ordinary map styling tasks: cap `arcgis_write_paint` and visual-check rounds, deliver a draft first, and refine only on request.
+- Forbid using computer-use / screenshot cropping / pixel-level coordinate calibration to fine-tune labels or DOM overlays during normal styling.
+- Clarify that `arcgis_print_view` captures the map canvas only (no `paint.js` DOM overlays) and that `paint.js` must be edited via `arcgis_write_paint`.
+
+## 0.18.6
+
+- Fix `arcgis_get_view_info` returning `null` for optional object fields (`portalItem`, `runtimeStatus`, `runtimeScene`), which failed DSH tool output validation before the runtime reported status.
+- Fix `arcgis_describe_service` returning non-lossless JSON (`layerId: undefined` on URL services), and sanitize all tool outputs to strict lossless JSON.
+- Read the service `initialExtent` from ArcGIS metadata, persist it with the layer, and prefer it when auto-zooming after adding a layer (falling back to `fullExtent`, then still clamping to `minScale` / `maxScale`).
+
+## 0.18.5
+
+- Respect layer `minScale` / `maxScale` when auto-zooming after adding a layer: if fitting the layer extent would put the view outside the layer's visible scale range, clamp the view to an allowed scale around the layer center.
+- Report per-layer and per-sublayer scale limits (`minScale`, `maxScale`, `outOfScale`) in the runtime scene snapshot.
+- Surface out-of-scale warnings in `arcgis_add_service_to_map`, `arcgis_write_paint`, `arcgis_list_layers`, `arcgis_get_view_info` and the Agent prompt so hidden layers are not reported as visible.
+- Read `effectiveMinScale` / `effectiveMaxScale` from ArcGIS service metadata, show scale limits in `arcgis_describe_service` summaries, and persist `minScale` / `maxScale` in `scene.json`.
+
 ## 0.18.4
 
 - Force basemap reapplication on the first runtime sync after a view is (re)mounted, such as after closing and reopening the ArcGIS sidebar tab.

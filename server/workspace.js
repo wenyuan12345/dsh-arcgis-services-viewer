@@ -123,9 +123,27 @@ function normalizeRuntimeErrors(raw) {
   return out;
 }
 
+function normalizeExtentSpec(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const xmin = Number(raw.xmin);
+  const ymin = Number(raw.ymin);
+  const xmax = Number(raw.xmax);
+  const ymax = Number(raw.ymax);
+  if (![xmin, ymin, xmax, ymax].every(Number.isFinite)) return null;
+  const wkid = Number(raw.spatialReference?.latestWkid ?? raw.spatialReference?.wkid ?? raw.spatialReference);
+  return {
+    xmin,
+    ymin,
+    xmax,
+    ymax,
+    ...(Number.isFinite(wkid) && wkid ? { spatialReference: wkid } : {}),
+  };
+}
+
 function normalizeLayer(spec = {}) {
   const url = String(spec.url || '').trim();
   if (!url) throw new Error('图层缺少 url');
+  const initialExtent = normalizeExtentSpec(spec.initialExtent);
   return {
     id: String(spec.id || slugId('layer')),
     key: String(spec.key || spec.id || url.replace(/\/+$/, '')),
@@ -156,6 +174,9 @@ function normalizeLayer(spec = {}) {
     ...(Number.isFinite(Number(spec.spatialReference)) && Number(spec.spatialReference)
       ? { spatialReference: Number(spec.spatialReference) }
       : {}),
+    ...(Number(spec.minScale) > 0 ? { minScale: Number(spec.minScale) } : {}),
+    ...(Number(spec.maxScale) > 0 ? { maxScale: Number(spec.maxScale) } : {}),
+    ...(initialExtent ? { initialExtent } : {}),
     ...(spec.style && typeof spec.style === 'object' ? { style: spec.style } : {}),
     addedAt: spec.addedAt || nowIso(),
   };
@@ -732,6 +753,9 @@ export class ViewerWorkspace {
       if (Number.isFinite(layer.spatialReference) && layer.spatialReference) {
         existing.spatialReference = layer.spatialReference;
       }
+      if (Number.isFinite(layer.minScale) && layer.minScale > 0) existing.minScale = layer.minScale;
+      if (Number.isFinite(layer.maxScale) && layer.maxScale > 0) existing.maxScale = layer.maxScale;
+      if (layer.initialExtent) existing.initialExtent = layer.initialExtent;
     } else {
       scene.layers.push(layer);
     }

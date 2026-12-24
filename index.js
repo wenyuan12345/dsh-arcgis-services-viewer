@@ -84,6 +84,7 @@ const ARCGIS_VIEWER_PROMPT = `## ArcGIS 地图可视化工作台（dsh-arcgis-se
    - WMTS → mode: wmts；WMS → mode: wms；WFS → mode: wfs；Vector Tile → mode: vector-tile；OGC FeatureServer → mode: ogc-feature
    - GeoJSON 条目 / .geojson URL → mode: geojson（GeoJSONLayer）；CSV → mode: csv（CSVLayer）；WFS → mode: wfs（WFSLayer）
    - 检测到 SceneServer / 3D Tiles / 需要局部坐标系的 Voxel 时，插件会自动创建并切换到合适的三维场景（Voxel 局部场景坐标系与服务一致）；不要在 paint.js 里手动 add 图层。
+   - 工具结果里的场景快照如果出现“超出可见比例尺”（图层设置了 minScale/maxScale，当前视图比例尺不在可见范围内），说明该图层当前不会在地图上绘制：不要回复“运行状态正常/图层已显示”，要告诉用户需要放大到 1:xxx 以内（或已自动定位到可见比例尺）；默认无底图时灰色背景是正常现象，用户需要底图时再用 \`arcgis_set_basemap\` 选天地图。
 4. 样式写到 paint.js：FeatureLayer 用 \`ctx.layer(标题/id/url)\`；MapImageLayer 子图层用 \`ctx.findSublayer(子图层 id/标题)\`；SceneLayer 主要用可见性/透明度。
 5. Portal 未登录时工具返回 needsLogin 并自动打开全局设置的 ArcGIS 分区；提示用户到「设置 → ArcGIS 服务查看器」登录后重试，不要连续重试同一工具。Portal 不可达/登录过期只说明原因，建议检查网络、重试或到该设置处理。
 6. 底图：用户只说“换底图”时优先天地图（\`arcgis_list_basemaps\` 里的 tianditu-*）；只有用户明确指定 Portal 底图名称/id 时才选 Portal 底图；用户不要标注时给 \`arcgis_set_basemap\` 传 labels: false，不传保持当前设置；传 none 移除底图。不要通过 paint.js 修改 ctx.map.basemap；当前底图可读 \`ctx.scene().basemap\`。
@@ -96,11 +97,15 @@ const ARCGIS_VIEWER_PROMPT = `## ArcGIS 地图可视化工作台（dsh-arcgis-se
 1. 用户提出需求时，先调用 \`arcgis_get_view_info\` 看当前 src/paint.js 和实时场景快照；只有工具报错明确指向 runtime 时才考虑 runtime，不要一开始就翻 runtime 源码或 node_modules。
 2. 需要新数据时用 \`arcgis_search_portal\` / \`arcgis_describe_service\` / \`arcgis_add_service_to_map\`。改符号系统前先用 \`arcgis_describe_service\` 或 \`arcgis_get_view_info\` 确认字段名。
 3. 需要改地图表达（颜色、符号、标注、显隐、透明度、分级、过滤）时，直接改 src/paint.js 并调用 \`arcgis_write_paint\`。
-4. \`arcgis_write_paint\` / \`arcgis_write_view_file\` 会返回运行时状态、日志和当前场景快照（每个图层/子图层的 renderer、标注组数、labelsVisible、过滤表达式、显隐等）。逐个图层核对：renderer 是不是你刚设的那类、标注组数对不对、过滤表达式在不在。快照里仍是“renderer=服务默认”说明这段代码没有作用到该图层，先修代码再回复，不要急着回话。
+4. \`arcgis_write_paint\` / \`arcgis_write_view_file\` 会返回运行时状态、日志和当前场景快照（每个图层/子图层的 renderer、标注组数、labelsVisible、过滤表达式、显隐、可见比例尺等）。逐个图层核对：renderer 是不是你刚设的那类、标注组数对不对、过滤表达式在不在。快照里仍是“renderer=服务默认”说明这段代码没有作用到该图层，先修代码再回复，不要急着回话。快照里出现“超出可见比例尺”说明当前缩放级别下图层不会绘制，要说明原因或调整缩放后再确认，不要声称已经显示。
 5. 返回报错说明地图应用失败，读错误信息后改一版再写；不要连续重写同一份代码。
-6. 一次只改一件小事，确认生效后再做下一件。
+6. 改样式时把完整设计一次写进 paint.js，不要分步追加或多次重写；只有用户明确要求逐项调整时才分步。
 7. 不要用 throw new Error('DIAG ...') 读取运行时状态；不要用 dynamicLayer/query 自己算统计；需要字段/唯一值用 \`arcgis_describe_service\` 或 \`arcgis_query_layer\`。
 8. 不要为了验证样式自动调用 \`arcgis_print_view\` 或读取截图；场景快照、日志和错误已经足够。只有用户要求出图或确实需要视觉检查时才截图。
+9. 普通配图任务（包括“按你的审美可视化”“美化一下”）按“1+1 模式”收敛：默认只调用 1 次 \`arcgis_write_paint\`，第一次就把完整设计一次写完（配色、符号、标注、图例、DOM 标题/图例叠层等），禁止先写一版不完整的、刷新后再逐步追加或重新设计。需要视觉确认时最多调用 1 次 \`arcgis_print_view\` + \`read_image\` 看整体效果；只有发现明确错误（图层没显示、标注明显重叠/遮挡、文字错位等）才允许再做 1 次修正写入，\`arcgis_write_paint\` 总计不超过 2 次；不做像素级校准，不要根据截图做审美层面的反复打磨，用户要求继续精修时再进入下一轮。
+10. 禁止用 \`cua_run_code\` / computer-use 截浏览器窗口来验证地图；禁止用 shell / PowerShell / Python 裁剪截图、画坐标网格、逐像素定位符号中心、拉取河流几何算屏幕坐标和标注角度。标注位置直接用 \`labelingInfo\` 或简单的固定偏移，不要为单个标注反复做几何分析。
+11. \`arcgis_print_view\` 只截地图画布，不包含 \`paint.js\` 添加的 DOM 叠加层（标题、图例、罗盘等）；DOM 叠层用简单布局一次性写好，不要为了验证叠加层去绕道截图分析。
+12. 修改 \`paint.js\` 只能用 \`arcgis_write_paint\`；不要用 \`edit\` / \`write\` / shell 直接改工作区里的 \`paint.js\`（会被沙箱拒绝，浪费步骤）。
 
 ### 渲染策略
 - MapImageLayer 适合整幅服务和大数据；FeatureLayer 适合客户端交互和按字段渲染。
@@ -266,10 +271,40 @@ function summarizeService(info) {
       layer.fieldCount ? `${layer.fieldCount} 个字段` : '',
       layer.variables?.length ? `${layer.variables.length} 个变量` : '',
     ].filter(Boolean);
+    const minScale = Number(layer.effectiveMinScale ?? layer.minScale) || 0;
+    const maxScale = Number(layer.effectiveMaxScale ?? layer.maxScale) || 0;
+    if (minScale > 0) bits.push(`超出 1:${minScale} 不显示`);
+    if (maxScale > 0) bits.push(`小于 1:${maxScale} 不显示`);
     lines.push(`- ${bits.join(' · ')}`);
     if (layer.fields?.length) lines.push(`  字段：${layer.fields.join(', ')}`);
   }
   return lines.join('\n');
+}
+
+function scaleLimitText(minScale, maxScale, scale) {
+  const current = Number(scale) || 0;
+  const min = Number(minScale) || 0;
+  const max = Number(maxScale) || 0;
+  if (!(current > 0)) return '';
+  if (min > 0 && current > min) {
+    return `超出可见比例尺：当前 1:${Math.round(current)}，需放大到 1:${Math.round(min)} 以内`;
+  }
+  if (max > 0 && current < max) {
+    return `超出可见比例尺：当前 1:${Math.round(current)}，需缩小到 1:${Math.round(max)} 以外`;
+  }
+  return '';
+}
+
+function sceneScaleNotices(scene) {
+  if (!scene || typeof scene !== 'object') return [];
+  const scale = Number(scene.view?.scale) || 0;
+  if (!(scale > 0)) return [];
+  const notices = [];
+  for (const layer of Array.isArray(scene.layers) ? scene.layers : []) {
+    const text = scaleLimitText(layer.minScale, layer.maxScale, scale);
+    if (text) notices.push(`${layer.title || layer.id || '图层'}：${text}`);
+  }
+  return notices;
 }
 
 function layerFieldMeta(layerMeta) {
@@ -285,6 +320,12 @@ function layerFieldMeta(layerMeta) {
     ...(layerMeta.objectIdField ? { objectIdField: String(layerMeta.objectIdField) } : {}),
     ...(Number.isFinite(Number(layerMeta.spatialReference)) && Number(layerMeta.spatialReference)
       ? { spatialReference: Number(layerMeta.spatialReference) }
+      : {}),
+    ...(Number(layerMeta.effectiveMinScale ?? layerMeta.minScale) > 0
+      ? { minScale: Number(layerMeta.effectiveMinScale ?? layerMeta.minScale) }
+      : {}),
+    ...(Number(layerMeta.effectiveMaxScale ?? layerMeta.maxScale) > 0
+      ? { maxScale: Number(layerMeta.effectiveMaxScale ?? layerMeta.maxScale) }
       : {}),
   };
 }
@@ -357,7 +398,7 @@ function runtimeOutcome(status, revision) {
   return { relevant, errors: failed ? errors : [], failed, applied, runtimeError };
 }
 
-function formatSceneLayerLine(layer) {
+function formatSceneLayerLine(layer, viewScale) {
   const kindNames = {
     feature: 'FeatureLayer',
     tile: 'TileLayer',
@@ -384,6 +425,8 @@ function formatSceneLayerLine(layer) {
   const bits = [kind, layer.geometryType || null];
   bits.push(layer.visible === false ? '隐藏' : '可见');
   if (typeof layer.opacity === 'number' && layer.opacity !== 1) bits.push(`透明度 ${layer.opacity}`);
+  const scaleNote = scaleLimitText(layer.minScale, layer.maxScale, viewScale);
+  if (scaleNote) bits.push(scaleNote);
   bits.push(layer.rendererType ? `renderer=${layer.rendererSummary || layer.rendererType}` : 'renderer=服务默认');
   if (layer.definitionExpression) bits.push(`过滤=${layer.definitionExpression}`);
   if (layer.labelingCount) bits.push(`${layer.labelingCount} 组标注`);
@@ -399,6 +442,8 @@ function formatSceneLayerLine(layer) {
     const subBits = [`[${sub.sublayerId ?? sub.id ?? sub.subtypeCode ?? sub.name}] ${sub.name || sub.title || ''}`];
     subBits.push(sub.visible === false ? '隐藏' : '可见');
     if (typeof sub.opacity === 'number' && sub.opacity !== 1) subBits.push(`透明度 ${sub.opacity}`);
+    const subScaleNote = scaleLimitText(sub.minScale, sub.maxScale, viewScale);
+    if (subScaleNote) subBits.push(subScaleNote);
     subBits.push(sub.rendererType ? `renderer=${sub.rendererSummary || sub.rendererType}` : 'renderer=服务默认');
     if (sub.labelingCount) subBits.push(`${sub.labelingCount} 组标注`);
     if (sub.labelsVisible === false) subBits.push('标注关闭');
@@ -426,11 +471,24 @@ function formatSceneSnapshot(scene) {
   }
   const layers = Array.isArray(scene.layers) ? scene.layers : [];
   if (layers.length) {
-    for (const layer of layers) lines.push(formatSceneLayerLine(layer));
+    for (const layer of layers) lines.push(formatSceneLayerLine(layer, v.scale));
   } else {
     lines.push('（地图上还没有图层）');
   }
+  const notices = sceneScaleNotices(scene);
+  if (notices.length) {
+    lines.push(
+      `注意：以下图层当前超出可见比例尺，地图上不会绘制，需要调整缩放后再确认效果：${notices.join('；')}`
+    );
+  }
   return lines.join('\n');
+}
+
+function scaleWarningSentence(scene) {
+  const notices = sceneScaleNotices(scene);
+  return notices.length
+    ? `\n注意：以下图层当前超出可见比例尺，不会在地图上绘制，不要向用户声称图层已显示：${notices.join('；')}`
+    : '';
 }
 
 function appendRuntimeNote(message, outcome) {
@@ -439,7 +497,8 @@ function appendRuntimeNote(message, outcome) {
   }
   if (outcome.applied) {
     const snapshot = formatSceneSnapshot(outcome.relevant?.scene);
-    return `${message}\n工作台运行时已应用。${snapshot ? `\n当前场景快照：\n${snapshot}` : ''}`;
+    const warning = scaleWarningSentence(outcome.relevant?.scene);
+    return `${message}\n工作台运行时已应用。${warning}${snapshot ? `\n当前场景快照：\n${snapshot}` : ''}`;
   }
   return `${message}\n工作台尚未回传运行结果（可能未打开或仍在加载），可调用 ${TOOL_NAMES.getViewInfo} 查看运行时状态和错误。`;
 }
@@ -495,16 +554,16 @@ async function resolveServiceRef(config, ref, { types, modeValue = 'auto' } = {}
       return { profile: signedInProfile, item };
     }
     const normalized = serviceUrl.normalizeServiceRef(text);
-    return {
-      profile: signedInProfile,
-      item: {
-        id: '',
-        title: normalized.url,
-        url: normalized.url,
-        layerId: normalized.layerId,
-        type: guessItemType(normalized.url),
-      },
+    const item = {
+      id: '',
+      title: normalized.url,
+      url: normalized.url,
+      type: guessItemType(normalized.url),
     };
+    if (normalized.layerId !== undefined && normalized.layerId !== null) {
+      item.layerId = normalized.layerId;
+    }
+    return { profile: signedInProfile, item };
   }
   if (!portalProfile) {
     throw new PortalLoginRequiredError({ configured: false });
@@ -627,9 +686,29 @@ function buildLayerUrl(endpoint, serviceUrlBase, kind, effectiveLayerId) {
   return serviceUrlBase;
 }
 
+function toLosslessToolOutput(value) {
+  if (value === undefined) return value;
+  try {
+    // DSH 要求工具输出必须是严格 lossless JSON：去掉 undefined 属性、NaN/-0 等。
+    return JSON.parse(JSON.stringify(value));
+  } catch {
+    return value;
+  }
+}
+
 function createToolRegistrar(ctx) {
   return (definition, label) => {
-    ctx.effect(() => ctx.tools.register(definition), label);
+    const execute = definition.execute;
+    const registered =
+      typeof execute === 'function'
+        ? {
+            ...definition,
+            async execute(...args) {
+              return toLosslessToolOutput(await execute.apply(this, args));
+            },
+          }
+        : definition;
+    ctx.effect(() => ctx.tools.register(registered), label);
   };
 }
 
@@ -1307,6 +1386,9 @@ export function apply(ctx) {
 
       spec.itemId = item.id || '';
       spec.portalId = profile && serviceUrl.shouldUsePortalToken(profile, item) ? profile.id : '';
+      if (info.initialExtent && typeof info.initialExtent === 'object') {
+        spec.initialExtent = info.initialExtent;
+      }
       if (args.zoom === false) spec.zoom = false;
       const state = workspace.state();
       let viewId = state.activeViewId;
@@ -1454,6 +1536,7 @@ export function apply(ctx) {
               : '；字段：未记录（可用 arcgis_describe_service 查询）';
           return `- ${layer.title}（${layer.kind}，id=${layer.id}${fields}）`;
         });
+        const scaleNotices = runtimeStatus?.scene ? sceneScaleNotices(runtimeStatus.scene) : [];
         const runtimeText = runtimeStatus
           ? [
               runtimeStatus.errors?.length
@@ -1463,6 +1546,9 @@ export function apply(ctx) {
                   : '运行时状态：暂无错误记录',
               ...(Array.isArray(runtimeStatus.logs) && runtimeStatus.logs.length
                 ? [`最近样式日志：${runtimeStatus.logs.slice(-10).join('；')}`]
+                : []),
+              ...(scaleNotices.length
+                ? [`可见性警告（当前比例尺下不会绘制）：${scaleNotices.join('；')}`]
                 : []),
             ].join('\n')
           : '运行时状态：暂无错误记录';
@@ -1732,11 +1818,10 @@ export function apply(ctx) {
             ? `只读 Portal 视图不能写入 paint.js、文件、图层、底图或坐标系；可以查看场景快照、切换视图、打印出图。需要编辑时请用 ${TOOL_NAMES.createView} 新建视图后重新加载数据。`
             : `提示：请使用 arcgis_* 工具读写视图，不需要用 shell/glob 查找这些文件；属性值/唯一值用 ${TOOL_NAMES.queryLayer} 查询，不需要读插件源码或 web_fetch。可视化时动态 MapServer 用 ctx.findSublayer(子图层 id/标题) 后 ctx.style(...)，ctx.style 优先传普通 JSON 对象；需要导入 @arcgis/core 类时用 ${TOOL_NAMES.findClass} 查模块路径，不要搜索 node_modules 或 runtime/core.js；标注直接使用 labelingInfo，不要用 geometryEngine 手工计算标注点。调试时用 ctx.log(...) 或 console.log(...) 输出诊断，不需要 throw Error；仅在用户要求出图或需要视觉检查时用 ${TOOL_NAMES.printView}（format: png）生成截图。`
         );
-        return {
+        const result = {
           ok: true,
           viewId,
           readonly: Boolean(view?.readonly),
-          portalItem: view?.portalItem || null,
           workspace: workspace.rootDir,
           viewDir,
           paths,
@@ -1746,10 +1831,15 @@ export function apply(ctx) {
           layers,
           files,
           paintCode,
-          runtimeStatus,
-          runtimeScene: runtimeStatus?.scene || null,
           message: lines.join('\n'),
         };
+        // 可选对象字段只在有值时返回，避免 null 与输出 schema 的 object 冲突。
+        if (view?.portalItem) result.portalItem = view.portalItem;
+        if (runtimeStatus) {
+          result.runtimeStatus = runtimeStatus;
+          if (runtimeStatus.scene) result.runtimeScene = runtimeStatus.scene;
+        }
+        return result;
       },
       presentCall(args) {
         return { card: 'generic', title: '查看视图工作空间信息', kind: 'other', rawInput: args };
@@ -2311,11 +2401,12 @@ export function apply(ctx) {
         const logText = logs.length ? `\n样式日志：\n${logs.join('\n')}` : '';
         const snapshot = outcome.applied ? formatSceneSnapshot(outcome.relevant?.scene) : '';
         const snapshotText = snapshot ? `\n当前场景快照：\n${snapshot}` : '';
+        const scaleWarning = outcome.applied ? scaleWarningSentence(outcome.relevant?.scene) : '';
         const message =
           (outcome.runtimeError
             ? `已写入视图「${result.view.title}」的 src/paint.js，但运行时报告错误：${outcome.runtimeError}`
             : outcome.applied
-              ? `已写入视图「${result.view.title}」的 src/paint.js，运行时已应用样式。${snapshotText}`
+              ? `已写入视图「${result.view.title}」的 src/paint.js，运行时已应用样式。${scaleWarning}${snapshotText}`
               : `已写入视图「${result.view.title}」的 src/paint.js。工作台尚未回传应用结果（可能未打开或仍在加载），可调用 ${TOOL_NAMES.getViewInfo} 查看运行时状态和错误。`) +
           logText;
         return {
