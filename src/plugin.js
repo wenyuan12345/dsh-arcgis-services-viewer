@@ -1,5 +1,6 @@
 import { API_PREFIX } from '../shared.js';
 import { BASE_CSS } from './styles.js';
+import { zh as zhText, en as enText } from './i18n.js';
 
 const NS = 'dshArcgisViewer';
 const zh = {
@@ -9,6 +10,7 @@ const zh = {
   settingsTitle: 'ArcGIS 服务查看器',
   enter: '打开 ArcGIS 侧栏面板',
   exit: '退出工作台',
+  ...zhText,
 };
 const en = {
   launcher: 'ArcGIS',
@@ -17,7 +19,29 @@ const en = {
   settingsTitle: 'ArcGIS services viewer',
   enter: 'Open ArcGIS side panel',
   exit: 'Exit workbench',
+  ...enText,
 };
+
+let translateText = (text) => text;
+
+function tr(text, vars) {
+  const raw = String(text ?? '');
+  let out = '';
+  try {
+    out = translateText(raw);
+  } catch {
+    out = raw;
+  }
+  if (typeof out !== 'string' || !out) out = raw;
+  if (vars) {
+    for (const [key, value] of Object.entries(vars)) {
+      out = out
+        .split(`{${key}}`)
+        .join(value === undefined || value === null ? '' : String(value));
+    }
+  }
+  return out;
+}
 
 const BASEMAP_FALLBACKS = [
   { id: 'tianditu-vec-w', title: '天地图-矢量（球面墨卡托）' },
@@ -225,7 +249,7 @@ async function api(path, options = {}, sessionId = '') {
     data = null;
   }
   if (!res.ok || data?.ok === false) {
-    throw new Error(data?.error || `请求失败（HTTP ${res.status}）`);
+    throw new Error(data?.error || tr('请求失败（HTTP {status}）', { status: res.status }));
   }
   return data;
 }
@@ -305,7 +329,7 @@ function Modal({ title, onClose, children, footer }) {
         'div',
         { className: 'dsh-arcgis-modal-head' },
         h('span', null, title),
-        h('button', { type: 'button', className: 'dsh-arcgis-btn', onClick: onClose }, '关闭')
+        h('button', { type: 'button', className: 'dsh-arcgis-btn', onClick: onClose }, tr('关闭'))
       ),
       h('div', { className: 'dsh-arcgis-modal-body' }, children),
       footer ? h('div', { className: 'dsh-arcgis-modal-foot' }, footer) : null
@@ -322,16 +346,16 @@ function PrintDialog({ view, onClose, onSubmit, sessionId = '' }) {
   const submit = async () => {
     if (busy) return;
     setBusy(true);
-    setStatus('正在生成图片…');
+    setStatus(tr('正在生成图片…'));
     try {
       const res = await onSubmit({
         format,
         title: title || view?.title || '',
       });
-      setStatus(`已生成 ${res.output?.name || '输出文件'}`);
+      setStatus(tr('已生成 {name}', { name: res.output?.name || tr('输出文件') }));
       if (res.output) downloadOutput(view?.id, res.output, sessionId);
     } catch (err) {
-      setStatus(`打印失败：${err?.message || err}`);
+      setStatus(tr('打印失败：{error}', { error: err?.message || err }));
     } finally {
       setBusy(false);
     }
@@ -340,13 +364,13 @@ function PrintDialog({ view, onClose, onSubmit, sessionId = '' }) {
   return h(
     Modal,
     {
-      title: '打印出图',
+      title: tr('打印出图'),
       onClose,
       footer: [
         h(
           'button',
           { key: 'cancel', type: 'button', className: 'dsh-arcgis-btn', onClick: onClose },
-          '关闭'
+          tr('关闭')
         ),
         h(
           'button',
@@ -357,41 +381,41 @@ function PrintDialog({ view, onClose, onSubmit, sessionId = '' }) {
             disabled: busy,
             onClick: submit,
           },
-          busy ? '正在出图…' : '快速出图'
+          busy ? tr('正在出图…') : tr('快速出图')
         ),
       ],
     },
     h(
       'div',
       { className: 'dsh-arcgis-field' },
-      h('label', null, '标题'),
+      h('label', null, tr('标题')),
       h('input', {
         value: title,
         onChange: (e) => setTitle(e.target.value),
-        placeholder: '默认使用视图名称',
+        placeholder: tr('默认使用视图名称'),
       })
     ),
     h(
       'div',
       { className: 'dsh-arcgis-field' },
-      h('label', null, '输出格式'),
+      h('label', null, tr('输出格式')),
       h(
         'select',
         { value: format, onChange: (e) => setFormat(e.target.value) },
-        h('option', { key: 'png', value: 'png' }, 'PNG 图片'),
-        h('option', { key: 'jpg', value: 'jpg' }, 'JPG 图片'),
-        h('option', { key: 'pdf', value: 'pdf' }, 'PDF 文档（图片型）')
+        h('option', { key: 'png', value: 'png' }, tr('PNG 图片')),
+        h('option', { key: 'jpg', value: 'jpg' }, tr('JPG 图片')),
+        h('option', { key: 'pdf', value: 'pdf' }, tr('PDF 文档（图片型）'))
       )
     ),
     h(
       'div',
       { className: 'dsh-arcgis-muted' },
-      '快速出图直接截取当前视图画面，支持 PNG、JPG 和图片型 PDF。'
+      tr('快速出图直接截取当前视图画面，支持 PNG、JPG 和图片型 PDF。')
     ),
     status
       ? h(
           'div',
-          { className: 'dsh-arcgis-muted', 'data-error': String(/失败/.test(status)) },
+          { className: 'dsh-arcgis-muted', 'data-error': String(/失败|fail/i.test(status)) },
           status
         )
       : null
@@ -436,7 +460,7 @@ function SettingsPanel({ onChanged }) {
         tiandituToken: '',
       });
     } catch (err) {
-      setStatus(`读取设置失败：${err?.message || err}`);
+      setStatus(tr('读取设置失败：{error}', { error: err?.message || err }));
     }
   }, []);
 
@@ -445,10 +469,10 @@ function SettingsPanel({ onChanged }) {
   }, [reload]);
 
   const act = async (fn, successText) => {
-    setStatus('请稍候…');
+    setStatus(tr('请稍候…'));
     try {
       await fn();
-      setStatus(successText);
+      setStatus(tr(successText));
       await reload();
       onChanged?.();
       try {
@@ -457,7 +481,7 @@ function SettingsPanel({ onChanged }) {
         /* event dispatch is best effort */
       }
     } catch (err) {
-      setStatus(`操作失败：${err?.message || err}`);
+      setStatus(tr('操作失败：{error}', { error: err?.message || err }));
     }
   };
 
@@ -499,7 +523,7 @@ function SettingsPanel({ onChanged }) {
   });
 
   const portalAct = async (fn, successText, after) => {
-    setStatus('请稍候…');
+    setStatus(tr('请稍候…'));
     try {
       await fn();
       await reload();
@@ -510,9 +534,9 @@ function SettingsPanel({ onChanged }) {
         /* event dispatch is best effort */
       }
       after?.();
-      setStatus(successText);
+      setStatus(tr(successText));
     } catch (err) {
-      setStatus(`操作失败：${err?.message || err}`);
+      setStatus(tr('操作失败：{error}', { error: err?.message || err }));
     }
   };
 
@@ -543,13 +567,13 @@ function SettingsPanel({ onChanged }) {
 
   const refreshPortalHealth = async () => {
     setPortalMenuId('');
-    setStatus('正在刷新门户状态…');
+    setStatus(tr('正在刷新门户状态…'));
     try {
       const res = await api('/portal/check', { method: 'POST', body: JSON.stringify({}) });
       setHealthById(res.health || {});
-      setStatus('门户状态已刷新');
+      setStatus(tr('门户状态已刷新'));
     } catch (err) {
-      setStatus(`操作失败：${err?.message || err}`);
+      setStatus(tr('操作失败：{error}', { error: err?.message || err }));
     }
   };
 
@@ -557,7 +581,7 @@ function SettingsPanel({ onChanged }) {
     setPortalMenuId('');
     if (!portal.hasPassword) {
       openEditPortal(portal);
-      setStatus('这个门户还没有保存密码，请补充密码后登录');
+      setStatus(tr('这个门户还没有保存密码，请补充密码后登录'));
       return;
     }
     portalAct(
@@ -585,7 +609,7 @@ function SettingsPanel({ onChanged }) {
           method: 'POST',
           body: JSON.stringify({ portalId: portal.id }),
         }),
-      `已切换到门户：${portal.name || portal.url}`
+      tr('已切换到门户：{name}', { name: portal.name || portal.url })
     );
   };
 
@@ -605,7 +629,7 @@ function SettingsPanel({ onChanged }) {
     setPortalMenuId('');
     if (
       typeof window.confirm === 'function' &&
-      !window.confirm(`删除门户「${portal.name || portal.url}」？`)
+      !window.confirm(tr('删除门户「{name}」？', { name: portal.name || portal.url }))
     ) {
       return;
     }
@@ -656,7 +680,7 @@ function SettingsPanel({ onChanged }) {
     status
       ? h(
           'div',
-          { className: 'dsh-arcgis-settings-status', 'data-error': String(/失败/.test(status)) },
+          { className: 'dsh-arcgis-settings-status', 'data-error': String(/失败|fail/i.test(status)) },
           status
         )
       : null,
@@ -666,17 +690,17 @@ function SettingsPanel({ onChanged }) {
       h(
         'div',
         { className: 'dsh-arcgis-card-head' },
-        h('div', { className: 'dsh-arcgis-card-title' }, '插件版本'),
+        h('div', { className: 'dsh-arcgis-card-title' }, tr('插件版本')),
         h(
           'span',
           { className: 'dsh-arcgis-muted' },
-          pluginVersion ? `v${pluginVersion}` : '未知'
+          pluginVersion ? `v${pluginVersion}` : tr('未知')
         )
       ),
       h(
         'div',
         { className: 'dsh-arcgis-muted' },
-        '当前安装的 ArcGIS 服务查看器版本；升级并重启后会在这里显示新版本。'
+        tr('当前安装的 ArcGIS 服务查看器版本；升级并重启后会在这里显示新版本。')
       )
     ),
     h(
@@ -685,27 +709,28 @@ function SettingsPanel({ onChanged }) {
       h(
         'div',
         { className: 'dsh-arcgis-card-head' },
-        h('div', { className: 'dsh-arcgis-card-title' }, '门户'),
+        h('div', { className: 'dsh-arcgis-card-title' }, tr('门户')),
         h(
           'span',
           { className: 'dsh-arcgis-muted' },
           portals.length
-            ? `${portals.length} 个门户 · 当前：${
-                portals.find((portal) => portal.id === config?.activePortal)?.name ||
-                portals.find((portal) => portal.id === config?.activePortal)?.url ||
-                '未选择'
-              } · ${
-                portals.find((portal) => portal.id === config?.activePortal)?.signedIn
-                  ? '已登录'
-                  : '未登录'
-              }`
-            : '未配置'
+            ? tr('{count} 个门户 · 当前：{name} · {state}', {
+                count: portals.length,
+                name:
+                  portals.find((portal) => portal.id === config?.activePortal)?.name ||
+                  portals.find((portal) => portal.id === config?.activePortal)?.url ||
+                  tr('未选择'),
+                state: portals.find((portal) => portal.id === config?.activePortal)?.signedIn
+                  ? tr('已登录')
+                  : tr('未登录'),
+              })
+            : tr('未配置')
         )
       ),
       h(
         'div',
         { className: 'dsh-arcgis-muted' },
-        '登录 ArcGIS Enterprise Portal 后使用地图和三维服务数据源；Portal 账号和图层的服务凭据仅保存在本地。'
+        tr('登录 ArcGIS Enterprise Portal 后使用地图和三维服务数据源；Portal 账号和图层的服务凭据仅保存在本地。')
       ),
       h(
         'div',
@@ -718,7 +743,7 @@ function SettingsPanel({ onChanged }) {
             style: { flex: 'none' },
             onClick: openAddPortal,
           },
-          '添加门户'
+          tr('添加门户')
         ),
         h(
           'button',
@@ -728,16 +753,18 @@ function SettingsPanel({ onChanged }) {
             style: { flex: 'none' },
             onClick: refreshPortalHealth,
           },
-          '刷新'
+          tr('刷新')
         )
       ),
       portals.length
         ? portals.map((portal) => {
             const health = healthById[portal.id];
             const healthText = health
-              ? { online: '在线', offline: '离线', 'auth-required': '需登录', error: '异常' }[
-                  health.status
-                ] || health.status
+              ? tr(
+                  { online: '在线', offline: '离线', 'auth-required': '需登录', error: '异常' }[
+                    health.status
+                  ] || health.status
+                )
               : '';
             return h(
               'div',
@@ -752,15 +779,15 @@ function SettingsPanel({ onChanged }) {
                 h(
                   'span',
                   { className: 'dsh-arcgis-layer-title', title: portal.url || portal.name || '' },
-                  portal.url || portal.name || '未命名门户'
+                  portal.url || portal.name || tr('未命名门户')
                 ),
                 portal.id === config?.activePortal
-                  ? h('span', { className: 'dsh-arcgis-badge dsh-arcgis-badge-active' }, '当前门户')
+                  ? h('span', { className: 'dsh-arcgis-badge dsh-arcgis-badge-active' }, tr('当前门户'))
                   : null,
                 h(
                   'span',
                   { className: 'dsh-arcgis-badge' },
-                  portal.signedIn ? '已登录' : '未登录'
+                  portal.signedIn ? tr('已登录') : tr('未登录')
                 ),
                 healthText
                   ? h(
@@ -778,7 +805,9 @@ function SettingsPanel({ onChanged }) {
                 'div',
                 { className: 'dsh-arcgis-muted' },
                 [
-                  `登录身份：${portal.fullName || portal.username || '未填写用户名'}`,
+                  tr('登录身份：{identity}', {
+                    identity: portal.fullName || portal.username || tr('未填写用户名'),
+                  }),
                   portal.name && portal.name !== portal.url ? portal.name : '',
                 ]
                   .filter(Boolean)
@@ -792,8 +821,8 @@ function SettingsPanel({ onChanged }) {
                   {
                     type: 'button',
                     className: 'dsh-arcgis-btn dsh-arcgis-btn-ghost',
-                    title: '门户操作',
-                    'aria-label': `${portal.name || portal.url} 操作`,
+                    title: tr('门户操作'),
+                    'aria-label': tr('{name} 操作', { name: portal.name || portal.url }),
                     'aria-haspopup': 'menu',
                     onClick: () =>
                       setPortalMenuId((current) => (current === portal.id ? '' : portal.id)),
@@ -811,7 +840,7 @@ function SettingsPanel({ onChanged }) {
                           className: 'dsh-arcgis-menu-item',
                           onClick: () => openEditPortal(portal),
                         },
-                        '编辑'
+                        tr('编辑')
                       ),
                       h(
                         'button',
@@ -821,7 +850,7 @@ function SettingsPanel({ onChanged }) {
                           disabled: portal.id === config?.activePortal,
                           onClick: () => activateExistingPortal(portal),
                         },
-                        '设为当前门户'
+                        tr('设为当前门户')
                       ),
                       h(
                         'button',
@@ -833,7 +862,7 @@ function SettingsPanel({ onChanged }) {
                               ? signOutExistingPortal(portal)
                               : signInExistingPortal(portal),
                         },
-                        portal.signedIn ? '退出登录' : '登录'
+                        portal.signedIn ? tr('退出登录') : tr('登录')
                       ),
                       h(
                         'button',
@@ -842,7 +871,7 @@ function SettingsPanel({ onChanged }) {
                           className: 'dsh-arcgis-menu-item dsh-arcgis-menu-item-danger',
                           onClick: () => removeExistingPortal(portal),
                         },
-                        '删除'
+                        tr('删除')
                       )
                     )
                   : null
@@ -852,7 +881,7 @@ function SettingsPanel({ onChanged }) {
         : h(
             'div',
             { className: 'dsh-arcgis-empty' },
-            '还没有保存门户；点「添加门户」填写地址和账号后登录。'
+            tr('还没有保存门户；点「添加门户」填写地址和账号后登录。')
           ),
       portalFormOpen
         ? h(
@@ -861,7 +890,7 @@ function SettingsPanel({ onChanged }) {
             h(
               'div',
               { className: 'dsh-arcgis-card-title' },
-              editingPortalId ? '编辑门户' : '添加门户'
+              editingPortalId ? tr('编辑门户') : tr('添加门户')
             ),
             h(
               'div',
@@ -869,17 +898,17 @@ function SettingsPanel({ onChanged }) {
               h(
                 'div',
                 { className: 'dsh-arcgis-field' },
-                h('label', null, '名称（可选）'),
+                h('label', null, tr('名称（可选）')),
                 h('input', {
                   value: portalForm.name,
-                  placeholder: '例如 GeoScene Enterprise',
+                  placeholder: tr('例如 GeoScene Enterprise'),
                   onChange: (e) => setPortalForm({ ...portalForm, name: e.target.value }),
                 })
               ),
               h(
                 'div',
                 { className: 'dsh-arcgis-field' },
-                h('label', null, '门户地址'),
+                h('label', null, tr('门户地址')),
                 h('input', {
                   value: portalForm.url,
                   placeholder: 'https://host/portal',
@@ -893,7 +922,7 @@ function SettingsPanel({ onChanged }) {
               h(
                 'div',
                 { className: 'dsh-arcgis-field' },
-                h('label', null, '用户名'),
+                h('label', null, tr('用户名')),
                 h('input', {
                   value: portalForm.username,
                   placeholder: 'portaladmin',
@@ -903,14 +932,14 @@ function SettingsPanel({ onChanged }) {
               h(
                 'div',
                 { className: 'dsh-arcgis-field' },
-                h('label', null, '密码'),
+                h('label', null, tr('密码')),
                 h('input', {
                   type: 'password',
                   value: portalForm.password,
                   placeholder:
                     editingPortalId && portalForm.hasPassword
-                      ? '已保存，留空表示不修改'
-                      : '登录密码',
+                      ? tr('已保存，留空表示不修改')
+                      : tr('登录密码'),
                   onChange: (e) => setPortalForm({ ...portalForm, password: e.target.value }),
                 })
               )
@@ -926,7 +955,7 @@ function SettingsPanel({ onChanged }) {
                   style: { flex: 'none' },
                   onClick: submitPortalSignIn,
                 },
-                '登录并保存'
+                tr('登录并保存')
               ),
               h(
                 'button',
@@ -936,7 +965,7 @@ function SettingsPanel({ onChanged }) {
                   style: { flex: 'none' },
                   onClick: submitPortalSave,
                 },
-                '保存'
+                tr('保存')
               ),
               h(
                 'button',
@@ -946,7 +975,7 @@ function SettingsPanel({ onChanged }) {
                   style: { flex: 'none' },
                   onClick: closePortalForm,
                 },
-                '取消'
+                tr('取消')
               )
             )
           )
@@ -955,14 +984,14 @@ function SettingsPanel({ onChanged }) {
     h(
       'div',
       { className: 'dsh-arcgis-card' },
-      h('div', { className: 'dsh-arcgis-card-title' }, '新视图默认底图'),
+      h('div', { className: 'dsh-arcgis-card-title' }, tr('新视图默认底图')),
       h(
         'div',
         { className: 'dsh-arcgis-row' },
         h(
           'div',
           { className: 'dsh-arcgis-field' },
-          h('label', null, '默认底图'),
+          h('label', null, tr('默认底图')),
           h(
             'select',
             {
@@ -970,25 +999,25 @@ function SettingsPanel({ onChanged }) {
               onChange: (e) => setViewerForm({ ...viewerForm, defaultBasemap: e.target.value }),
             },
             basemaps.map((item) =>
-              h('option', { key: item.id, value: item.id }, item.title || item.id)
+              h('option', { key: item.id, value: item.id }, tr(item.title || item.id))
             )
           )
         ),
         h(
           'div',
           { className: 'dsh-arcgis-field' },
-          h('label', null, '天地图浏览器端 Token（留空保持当前）'),
+          h('label', null, tr('天地图浏览器端 Token（留空保持当前）')),
           h('input', {
             value: viewerForm.tiandituToken,
             placeholder: config?.viewer?.hasTiandituToken
-              ? '已配置自定义 Token，输入新值可替换'
-              : '当前使用内置默认 Token，可选填自定义 Token',
+              ? tr('已配置自定义 Token，输入新值可替换')
+              : tr('当前使用内置默认 Token，可选填自定义 Token'),
             onChange: (e) => setViewerForm({ ...viewerForm, tiandituToken: e.target.value }),
           }),
           h(
             'div',
             { className: 'dsh-arcgis-muted' },
-            config?.viewer?.hasTiandituToken ? '已使用自定义 Token' : '使用内置默认 Token'
+            config?.viewer?.hasTiandituToken ? tr('已使用自定义 Token') : tr('使用内置默认 Token')
           )
         )
       ),
@@ -1000,7 +1029,7 @@ function SettingsPanel({ onChanged }) {
           checked: viewerForm.defaultLabels,
           onChange: (e) => setViewerForm({ ...viewerForm, defaultLabels: e.target.checked }),
         }),
-        h('span', null, '默认显示天地图标注')
+        h('span', null, tr('默认显示天地图标注'))
       ),
       h(
         'div',
@@ -1014,7 +1043,7 @@ function SettingsPanel({ onChanged }) {
                 style: { flex: 'none' },
                 onClick: clearTiandituToken,
               },
-              '恢复内置默认 Token'
+              tr('恢复内置默认 Token')
             )
           : null,
         h(
@@ -1025,7 +1054,7 @@ function SettingsPanel({ onChanged }) {
             style: { flex: 'none' },
             onClick: saveViewer,
           },
-          '保存底图设置'
+          tr('保存底图设置')
         )
       )
     )
@@ -1043,7 +1072,7 @@ function ArcGisSettingsPage() {
       h(
         'div',
         { className: 'dsh-arcgis-muted' },
-        '配置 ArcGIS Portal 与新视图默认底图。保存后已打开的地图视图会自动刷新 Portal 认证。'
+        tr('配置 ArcGIS Portal 与新视图默认底图。保存后已打开的地图视图会自动刷新 Portal 认证。')
       ),
       h(SettingsPanel, null)
     )
@@ -1075,13 +1104,13 @@ function RenameDialog({ view, onClose, onSubmit }) {
   return h(
     Modal,
     {
-      title: '重命名视图',
+      title: tr('重命名视图'),
       onClose,
       footer: [
         h(
           'button',
           { key: 'cancel', type: 'button', className: 'dsh-arcgis-btn', onClick: onClose },
-          '取消'
+          tr('取消')
         ),
         h(
           'button',
@@ -1092,18 +1121,18 @@ function RenameDialog({ view, onClose, onSubmit }) {
             disabled: busy || !value.trim(),
             onClick: submit,
           },
-          busy ? '保存中…' : '保存'
+          busy ? tr('保存中…') : tr('保存')
         ),
       ],
     },
     h(
       'div',
       { className: 'dsh-arcgis-field' },
-      h('label', null, '视图名称'),
+      h('label', null, tr('视图名称')),
       h('input', {
         ref: inputRef,
         value,
-        placeholder: '输入视图名称',
+        placeholder: tr('输入视图名称'),
         onChange: (e) => setValue(e.target.value),
         onKeyDown: (e) => {
           if (e.key === 'Enter') submit();
@@ -1220,18 +1249,18 @@ function Workbench({ runtime, sessionId }) {
     return new Promise((resolve, reject) => {
       const win = iframeRef.current?.contentWindow;
       if (!win) {
-        reject(new Error('地图运行时尚未就绪'));
+        reject(new Error(tr('地图运行时尚未就绪')));
         return;
       }
       const targetOrigin = runtimeOriginRef.current;
       if (!targetOrigin) {
-        reject(new Error('地图运行时地址无效'));
+        reject(new Error(tr('地图运行时地址无效')));
         return;
       }
       const id = `cmd-${(commandSeq += 1)}`;
       const timer = setTimeout(() => {
         pendingCmdsRef.current.delete(id);
-        reject(new Error(`运行时命令超时：${cmd}`));
+        reject(new Error(tr('运行时命令超时：{cmd}', { cmd })));
       }, timeoutMs);
       pendingCmdsRef.current.set(id, { resolve, reject, timer });
       win.postMessage(
@@ -1328,7 +1357,7 @@ function Workbench({ runtime, sessionId }) {
     setRuntimeError('');
     for (const [, pending] of pendingCmdsRef.current) {
       clearTimeout(pending.timer);
-      pending.reject(new Error('视图已切换'));
+      pending.reject(new Error(tr('视图已切换')));
     }
     pendingCmdsRef.current.clear();
   }, [activeViewId, activeSpatialReference]);
@@ -1378,7 +1407,7 @@ function Workbench({ runtime, sessionId }) {
           if (revisionLogsRef.current.length > 30) revisionLogsRef.current.shift();
         }
       } else if (msg.type === 'error') {
-        const message = msg.message || 'ArcGIS 运行时错误';
+        const message = msg.message || tr('ArcGIS 运行时错误');
         if (msg.source === 'vite') {
           pendingHmrErrorRef.current = {
             message,
@@ -1418,7 +1447,7 @@ function Workbench({ runtime, sessionId }) {
         pendingCmdsRef.current.delete(msg.id);
         clearTimeout(pending.timer);
         if (msg.ok) pending.resolve(msg.data);
-        else pending.reject(new Error(msg.error || `${msg.id} 执行失败`));
+        else pending.reject(new Error(msg.error || tr('{id} 执行失败', { id: msg.id })));
       } else if (msg.type === 'interact') {
         setBasemapOpen(false);
         setTabMenu(null);
@@ -1470,7 +1499,7 @@ function Workbench({ runtime, sessionId }) {
   const runPrint = React.useCallback(
     async (viewId, args = {}) => {
       if (String(args.mode || 'quick').toLowerCase() === 'layout') {
-        throw new Error('排版出图暂未启用，请使用快速出图');
+        throw new Error(tr('排版出图暂未启用，请使用快速出图'));
       }
       const format = String(args.format || 'png').toLowerCase();
       return runQuickPrint(viewId, { ...args, format }, false);
@@ -1567,7 +1596,8 @@ function Workbench({ runtime, sessionId }) {
       } catch (err) {
         const message = err?.message || String(err);
         const stale =
-          syncedKeyRef.current !== key || /视图已切换|视图已选择|视图已删除/.test(message);
+          syncedKeyRef.current !== key ||
+          /视图已切换|视图已选择|视图已删除|View switched|View selected|View deleted/.test(message);
         if (!stale) {
           syncedKeyRef.current = '';
           addRuntimeErrors([{ stage: 'runtime', message, stack: err?.stack || '' }]);
@@ -1626,7 +1656,9 @@ function Workbench({ runtime, sessionId }) {
       await new Promise((resolve) => setTimeout(resolve, 120));
     }
     throw new Error(
-      `地图运行时在 ${Math.round(timeoutMs / 1000)} 秒内未就绪，请确认 ArcGIS 面板已打开后重试`
+      tr('地图运行时在 {seconds} 秒内未就绪，请确认 ArcGIS 面板已打开后重试', {
+        seconds: Math.round(timeoutMs / 1000),
+      })
     );
   }, []);
 
@@ -1636,7 +1668,7 @@ function Workbench({ runtime, sessionId }) {
       const current = stateRef.current;
       const args = job.args || {};
       const targetViewId = args.viewId || current?.activeViewId;
-      if (!targetViewId) throw new Error('当前没有可用视图');
+      if (!targetViewId) throw new Error(tr('当前没有可用视图'));
       if (current?.activeViewId !== targetViewId) {
         await call(`/views/${encodeURIComponent(targetViewId)}/activate`, { method: 'POST' });
         refresh();
@@ -1655,12 +1687,15 @@ function Workbench({ runtime, sessionId }) {
           body: JSON.stringify({ ok: true, result: res }),
         });
         setLastMessage(
-          `出图完成：${res.output?.name || ''}${res.fallback ? '（已回退截图）' : ''}`
+          tr('出图完成：{name}{fallback}', {
+            name: res.output?.name || '',
+            fallback: res.fallback ? tr('（已回退截图）') : '',
+          })
         );
         refresh();
         return;
       }
-      throw new Error(`不支持的任务类型：${job.type}`);
+      throw new Error(tr('不支持的任务类型：{type}', { type: job.type }));
     } catch (err) {
       try {
         await call(`/jobs/${encodeURIComponent(job.id)}/result`, {
@@ -1670,7 +1705,7 @@ function Workbench({ runtime, sessionId }) {
       } catch {
         /* ignore report failure */
       }
-      setLastMessage(`任务失败：${err?.message || err}`);
+      setLastMessage(tr('任务失败：{error}', { error: err?.message || err }));
     } finally {
       processingJobsRef.current.delete(job.id);
     }
@@ -1704,11 +1739,11 @@ function Workbench({ runtime, sessionId }) {
   }, [call]);
 
   const activeBasemapInfo = React.useMemo(() => {
-    if (!activeView) return '无底图';
-    if (activeView.readonly) return 'Portal 底图（只读）';
+    if (!activeView) return tr('无底图');
+    if (activeView.readonly) return tr('Portal 底图（只读）');
     const def = activeView.basemap;
-    if (!def || def.id === 'none') return '无底图';
-    return def.title || def.id || '底图';
+    if (!def || def.id === 'none') return tr('无底图');
+    return tr(def.title || def.id || '底图');
   }, [activeView]);
   const activeBasemapDef = activeView?.basemap || null;
   const basemapLabels = activeBasemapDef?.labels !== false;
@@ -1738,7 +1773,7 @@ function Workbench({ runtime, sessionId }) {
     try {
       if (
         typeof window.confirm === 'function' &&
-        !window.confirm(`删除视图「${target?.title || viewId}」？`)
+        !window.confirm(tr('删除视图「{title}」？', { title: target?.title || viewId }))
       ) {
         return;
       }
@@ -1776,8 +1811,11 @@ function Workbench({ runtime, sessionId }) {
       refresh();
       setLastMessage(
         res?.rebuilt
-          ? `已切换底图：${option.title || option.id}，视图坐标系已调整为 EPSG:${res.spatialReference}`
-          : `已切换底图：${option.title || option.id}`
+          ? tr('已切换底图：{title}，视图坐标系已调整为 EPSG:{sr}', {
+              title: tr(option.title || option.id),
+              sr: res.spatialReference,
+            })
+          : tr('已切换底图：{title}', { title: tr(option.title || option.id) })
       );
     } catch (err) {
       setError(err?.message || String(err));
@@ -1793,7 +1831,7 @@ function Workbench({ runtime, sessionId }) {
       });
       pendingBasemapForceRef.current = true;
       refresh();
-      setLastMessage(visible ? '已显示底图标注' : '已隐藏底图标注');
+      setLastMessage(visible ? tr('已显示底图标注') : tr('已隐藏底图标注'));
     } catch (err) {
       setError(err?.message || String(err));
     }
@@ -1882,7 +1920,7 @@ function Workbench({ runtime, sessionId }) {
         await persistViewState(activeViewId);
         reloadRuntime();
       }
-      setLastMessage('已刷新视图');
+      setLastMessage(tr('已刷新视图'));
     } catch (err) {
       setError(err?.message || String(err));
     }
@@ -1890,7 +1928,7 @@ function Workbench({ runtime, sessionId }) {
 
   const bannerError = error || runtimeError;
   const bannerText = error
-    ? `接口错误：${error}`
+    ? tr('接口错误：{error}', { error })
     : runtimeError
       ? runtimeError
       : lastMessage;
@@ -1904,7 +1942,7 @@ function Workbench({ runtime, sessionId }) {
       { className: 'dsh-arcgis-viewbar' },
       h(
         'div',
-        { className: 'dsh-arcgis-view-tabs', role: 'tablist', 'aria-label': '视图列表' },
+        { className: 'dsh-arcgis-view-tabs', role: 'tablist', 'aria-label': tr('视图列表') },
         (state?.views || []).map((view) => {
           const active = view.id === activeViewId;
           const is3d = view.viewType === 'global-scene' || view.viewType === 'local-scene';
@@ -1917,7 +1955,9 @@ function Workbench({ runtime, sessionId }) {
               tabIndex: 0,
               className: 'dsh-arcgis-view-tab',
               'data-active': String(active),
-              title: `${view.title || '未命名视图'}\n右键可打印 / 重命名 / 删除`,
+              title: tr('{title}\n右键可打印 / 重命名 / 删除', {
+                title: view.title || tr('未命名视图'),
+              }),
               onClick: () => {
                 if (!active) activateView(view.id);
               },
@@ -1938,19 +1978,19 @@ function Workbench({ runtime, sessionId }) {
                 }
               },
             },
-            h('span', { className: 'dsh-arcgis-view-tab-name' }, view.title || '未命名视图'),
+            h('span', { className: 'dsh-arcgis-view-tab-name' }, view.title || tr('未命名视图')),
             view.readonly
               ? h(
                   'span',
-                  { className: 'dsh-arcgis-view-tab-kind', title: '只读 Portal Web Map / Web Scene' },
-                  '只读'
+                  { className: 'dsh-arcgis-view-tab-kind', title: tr('只读 Portal Web Map / Web Scene') },
+                  tr('只读')
                 )
               : null,
             is3d
               ? h(
                   'span',
                   { className: 'dsh-arcgis-view-tab-kind' },
-                  view.viewType === 'local-scene' ? '局部' : '3D'
+                  view.viewType === 'local-scene' ? tr('局部') : '3D'
                 )
               : null,
             h(
@@ -1959,8 +1999,8 @@ function Workbench({ runtime, sessionId }) {
                 type: 'button',
                 className: 'dsh-arcgis-view-tab-close',
                 disabled: onlyOne,
-                title: onlyOne ? '至少保留一个视图' : '删除视图',
-                'aria-label': `关闭视图 ${view.title || view.id}`,
+                title: onlyOne ? tr('至少保留一个视图') : tr('删除视图'),
+                'aria-label': tr('关闭视图 {title}', { title: view.title || view.id }),
                 onClick: (e) => {
                   e.stopPropagation();
                   deleteView(view.id);
@@ -1983,12 +2023,12 @@ function Workbench({ runtime, sessionId }) {
               type: 'button',
               className: 'dsh-arcgis-btn dsh-arcgis-btn-ghost',
               title: activeView?.readonly
-                ? '只读 Portal 视图不能修改底图'
-                : `底图：${activeBasemapInfo}`,
+                ? tr('只读 Portal 视图不能修改底图')
+                : tr('底图：{basemap}', { basemap: activeBasemapInfo }),
               onClick: openBasemapMenu,
               disabled: !activeViewId || Boolean(activeView?.readonly),
             },
-            '底图'
+            tr('底图')
           ),
           basemapOpen
             ? h(
@@ -1997,7 +2037,7 @@ function Workbench({ runtime, sessionId }) {
                 h(
                   'div',
                   { className: 'dsh-arcgis-menu-head' },
-                  h('span', null, '底图'),
+                  h('span', null, tr('底图')),
                   h(
                     'label',
                     { className: 'dsh-arcgis-check dsh-arcgis-menu-check' },
@@ -2007,14 +2047,16 @@ function Workbench({ runtime, sessionId }) {
                       disabled: !basemapLabelsTogglable,
                       onChange: (e) => setBasemapLabels(e.target.checked),
                     }),
-                    h('span', null, '显示标注')
+                    h('span', null, tr('显示标注'))
                   )
                 ),
                 activeBasemapDef?.kind === 'portal'
                   ? h(
                       'div',
                       { className: 'dsh-arcgis-muted dsh-arcgis-menu-note' },
-                      `当前使用 Portal 底图：${activeBasemapDef.title || '未命名底图'}`
+                      tr('当前使用 Portal 底图：{title}', {
+                        title: tr(activeBasemapDef.title || '未命名底图'),
+                      })
                     )
                   : null,
                 basemaps.map((item) =>
@@ -2027,7 +2069,7 @@ function Workbench({ runtime, sessionId }) {
                       'data-active': String(item.id === activeBasemapId),
                       onClick: () => chooseBasemap(item),
                     },
-                    h('span', null, item.title || item.id),
+                    h('span', null, tr(item.title || item.id)),
                     item.id === activeBasemapId ? h('span', null, '✓') : null
                   )
                 )
@@ -2047,7 +2089,7 @@ function Workbench({ runtime, sessionId }) {
               key: `${sessionId || ''}:${activeViewId}:${activeSpatialReference}:${frameReload}:${runtimeUrl}:${activeView?.readonly ? activeView?.portalItem?.savedAt || activeView?.portalItem?.itemModified || '' : ''}`,
               ref: iframeRef,
               className: 'dsh-arcgis-map-frame',
-              title: 'ArcGIS 地图',
+              title: tr('ArcGIS 地图'),
               src: `${runtimeUrl}?mode=${encodeURIComponent(
                 activeView?.viewType === 'global-scene'
                   ? 'global'
@@ -2061,9 +2103,9 @@ function Workbench({ runtime, sessionId }) {
               { className: 'dsh-arcgis-map-placeholder' },
               activeViewId
                 ? state?.runtimeError
-                  ? `Vite 运行时启动失败：${state.runtimeError}`
-                  : '正在启动本地 Vite 运行时…'
-                : '正在准备视图…'
+                  ? tr('Vite 运行时启动失败：{error}', { error: state.runtimeError })
+                  : tr('正在启动本地 Vite 运行时…')
+                : tr('正在准备视图…')
             ),
         h(
           'div',
@@ -2077,7 +2119,7 @@ function Workbench({ runtime, sessionId }) {
             ? h(
                 'button',
                 { type: 'button', className: 'dsh-arcgis-btn', onClick: reloadRuntime },
-                '重新加载'
+                tr('重新加载')
               )
             : null,
           h(
@@ -2091,7 +2133,7 @@ function Workbench({ runtime, sessionId }) {
                 setLastMessage('');
               },
             },
-            '关闭'
+            tr('关闭')
           )
         )
       )
@@ -2133,7 +2175,7 @@ function Workbench({ runtime, sessionId }) {
                   refreshView(targetId);
                 },
               },
-              '刷新视图'
+              tr('刷新视图')
             ),
             h(
               'button',
@@ -2147,7 +2189,7 @@ function Workbench({ runtime, sessionId }) {
                   openPrintDialog();
                 },
               },
-              '打印出图'
+              tr('打印出图')
             ),
             h(
               'button',
@@ -2160,7 +2202,7 @@ function Workbench({ runtime, sessionId }) {
                   if (target) setRenameTarget(target);
                 },
               },
-              '重命名视图'
+              tr('重命名视图')
             ),
             h(
               'button',
@@ -2174,7 +2216,7 @@ function Workbench({ runtime, sessionId }) {
                   deleteView(targetId);
                 },
               },
-              '删除视图'
+              tr('删除视图')
             )
           ),
         ]
@@ -2195,13 +2237,15 @@ function makeLauncher(runtime, t) {
     React.useEffect(() => {
       let alive = true;
       let timer = 0;
+      // Start Vite + pre-transform the runtime in the background as soon as the
+      // session header mounts, so the first ArcGIS panel open is much faster.
+      api('/prewarm', { method: 'POST' }, sessionId).catch(() => {});
       const tick = async () => {
         if (alive) {
           try {
-            const [jobsRes, focusRes] = await Promise.all([
-              api('/jobs/pending', {}, sessionId).catch(() => null),
-              api('/focus/pending', {}, sessionId).catch(() => null),
-            ]);
+            const pending = await api('/pending', {}, sessionId).catch(() => null);
+            const focusRes = pending?.focus || null;
+            const jobsRes = pending?.jobs?.length ? pending : null;
             if (focusRes?.pending) {
               openArcgisPanel(runtime, sessionId);
               try {
@@ -2229,9 +2273,9 @@ function makeLauncher(runtime, t) {
             /* best effort */
           }
         }
-        if (alive) timer = setTimeout(tick, document.hidden ? 3000 : 1200);
+        if (alive) timer = setTimeout(tick, document.hidden ? 3000 : 600);
       };
-      timer = setTimeout(tick, 600);
+      timer = setTimeout(tick, 300);
       return () => {
         alive = false;
         clearTimeout(timer);
@@ -2315,11 +2359,11 @@ export function createPlugin(ReactRuntime) {
         h(
           'div',
           { className: 'dsh-arcgis-fallback-card' },
-          h('div', { className: 'dsh-arcgis-brand-title' }, 'ArcGIS 视图界面异常'),
+          h('div', { className: 'dsh-arcgis-brand-title' }, tr('ArcGIS 视图界面异常')),
           h(
             'div',
             { className: 'dsh-arcgis-empty' },
-            '地图服务仍在运行，可以重新渲染这个面板。'
+            tr('地图服务仍在运行，可以重新渲染这个面板。')
           ),
           h(
             'div',
@@ -2327,7 +2371,7 @@ export function createPlugin(ReactRuntime) {
             h(
               'button',
               { type: 'button', className: 'dsh-arcgis-btn', onClick: this.retry },
-              '重新渲染'
+              tr('重新渲染')
             ),
             this.props.onExit
               ? h(
@@ -2337,7 +2381,7 @@ export function createPlugin(ReactRuntime) {
                     className: 'dsh-arcgis-btn dsh-arcgis-btn-primary',
                     onClick: this.props.onExit,
                   },
-                  '退出工作台'
+                  tr('退出工作台')
                 )
               : null
           )
@@ -2351,6 +2395,14 @@ export function createPlugin(ReactRuntime) {
       typeof ctx.locale?.bind === 'function'
         ? ctx.locale.bind(NS)
         : (key) => zh[key] || key;
+    translateText = (text) => {
+      try {
+        const value = t(text);
+        return typeof value === 'string' && value ? value : text;
+      } catch {
+        return text;
+      }
+    };
     if (ctx.locale?.register) {
       ctx.effect(
         () => ctx.locale.register(NS, { zh, en }),

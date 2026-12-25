@@ -398,14 +398,28 @@ test('host plugin: 注册工具并把图层写入工作空间', async () => {
     assert.match(promptSections[0].text, /spatialReference/);
     assert.match(promptSections[0].text, /arcgis_print_view/);
     assert.match(promptSections[0].text, /超出可见比例尺/);
-    assert.match(promptSections[0].text, /1\+1 模式/);
-    assert.match(promptSections[0].text, /默认只调用 1 次/);
-    assert.match(promptSections[0].text, /第一次就把完整设计一次写完/);
+    assert.match(promptSections[0].text, /Draft-first 两阶段/);
+    assert.match(promptSections[0].text, /任务意图识别/);
+    assert.match(promptSections[0].text, /只加载数据/);
+    assert.match(promptSections[0].text, /不要自动写 paint\.js/);
+    assert.match(promptSections[0].text, /加载完成后汇报并停下/);
+    assert.match(promptSections[0].text, /首版阶段禁止为了自检调用/);
+    assert.match(promptSections[0].text, /写完完整设计/);
+    assert.match(promptSections[0].text, /调整阶段/);
+    assert.match(promptSections[0].text, /最多调用 1 次/);
     assert.match(promptSections[0].text, /总计不超过 2 次/);
     assert.match(promptSections[0].text, /cua_run_code/);
     assert.match(promptSections[0].text, /像素级校准/);
     assert.match(promptSections[0].text, /不包含 \\?`paint\.js\\?` 添加的 DOM 叠加层/);
     assert.match(promptSections[0].text, /只能用 \\?`arcgis_write_paint\\?`/);
+    const writePaintDef = tools.find((tool) => tool.name === 'arcgis_write_paint');
+    assert.match(writePaintDef.description, /Write the complete design in a single call/);
+    assert.doesNotMatch(writePaintDef.description, /Only change one aspect per call/);
+    assert.match(writePaintDef.description, /never auto-style after a load-only request/);
+    const addServiceDef = tools.find((tool) => tool.name === 'arcgis_add_service_to_map');
+    assert.match(addServiceDef.description, /This tool only loads layers and does not style them/);
+    const printViewDef = tools.find((tool) => tool.name === 'arcgis_print_view');
+    assert.match(printViewDef.description, /Never call it to self-review the first draft/);
     // 没有 runtime 状态时 get_view_info 不能返回 null 的可选对象字段，且输出必须是 lossless JSON。
     const earlyViewInfoTool = tools.find((tool) => tool.name === 'arcgis_get_view_info');
     const earlyViewInfo = await earlyViewInfoTool.execute({}, { agent: { id: 'session-early' } });
@@ -473,6 +487,7 @@ test('host plugin: 注册工具并把图层写入工作空间', async () => {
     const add = tools.find((tool) => tool.name === 'arcgis_add_layer');
     const added = await add.execute({ service: `${mock.base}/MapServer`, title: 'World Layer' });
     assert.equal(added.ok, true);
+    assert.match(added.message, /只要求加载服务/);
     assert.equal(added.layer.kind, 'dynamic');
     assert.equal(added.view.layers.length, 1);
     assert.deepEqual(added.layer.fields, ['OBJECTID', 'NAME']);
@@ -1255,16 +1270,26 @@ test('runtime-template: 使用完整 @arcgis/core 与 Vite HMR', () => {
   assert.match(pluginSource, /forceBasemap/);
   assert.match(source, /from '\.\/portal-auth\.js'/);
   assert.match(source, /from '\.\/command-gate\.js'/);
+  assert.match(source, /from '\.\/layer-kinds\.js'/);
   assert.match(source, /portalAuth\.apply\(auth\)/);
   assert.match(source, /COMMAND_GATE\.isAllowed\(event, msg\)/);
   assert.match(source, /COMMAND_GATE\.targetOrigin\(\)/);
   assert.doesNotMatch(source, /92e35665230f386808adcc605caf9f72/);
   assert.doesNotMatch(source, /DEFAULT_TIANDITU_KEY/);
+  assert.doesNotMatch(source, /@arcgis\/core\/rest\/print/);
+  assert.doesNotMatch(source, /function printMap\b/);
+  assert.match(source, /LAYER_KINDS\.includes\(kind\)/);
   assert.match(pluginSource, /cmdTokenRef/);
   assert.match(pluginSource, /parentOrigin/);
   assert.match(pluginSource, /token: cmdTokenRef\.current/);
   assert.match(pluginSource, /persistedViewStateRef/);
+  assert.match(pluginSource, /from '\.\/i18n\.js'/);
+  assert.match(pluginSource, /function tr\(/);
+  assert.match(pluginSource, /tr\('关闭'\)/);
   assert.match(pluginSource, /document\.hidden \? 3000/);
+  assert.match(pluginSource, /api\('\/prewarm'/);
+  assert.match(pluginSource, /api\('\/pending'/);
+  assert.match(pluginSource, /document\.hidden \? 3000 : 600/);
   assert.match(pluginSource, /hmrAppliedRevisionRef/);
   assert.match(pluginSource, /reportRuntimeEvent/);
   assert.match(pluginSource, /if \(hmrApplied && !sceneChanged && !forceBasemap\)/);
@@ -1757,5 +1782,78 @@ test('workspace: 状态缓存随写入失效，视图状态未变化时不落盘
     assert.equal(fs.existsSync(`${sceneFile}.bak`), false);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('api: /pending 聚合任务与聚焦信号，/prewarm 触发运行时预热', async () => {
+  const dir = tempDir('dsh-arcgis-api-pending-');
+  const workspace = new ViewerWorkspace({
+    rootDir: path.join(dir, '.dsh-arcgis-services-viewer'),
+  });
+  workspace.init();
+  const config = new PluginConfig({ rootDir: workspace.rootDir });
+  const jobs = new JobQueue();
+  const focus = new FocusNotifier();
+  const warmed = [];
+  const fakeVite = {
+    viewUrl: async () => '',
+    prewarm: async (viewDir) => {
+      warmed.push(viewDir);
+      return true;
+    },
+  };
+  const handler = createApiHandler({
+    workspace,
+    workspaceFor: () => workspace,
+    config,
+    viteRuntime: fakeVite,
+    jobs,
+    focus,
+  });
+  const api = await startServer(handler);
+  const headers = { 'x-dsh-arcgis-session': 'session-a', origin: api.base };
+  try {
+    jobs.create('print', { viewId: 'x' }, 'session-a');
+    focus.notify('session-a', { action: 'view' });
+    const first = await fetch(`${api.base}${API_PREFIX}/pending`, { headers }).then((res) =>
+      res.json()
+    );
+    assert.equal(first.ok, true);
+    assert.equal(first.jobs.length, 1);
+    assert.equal(first.focus.pending, true);
+    const second = await fetch(`${api.base}${API_PREFIX}/pending`, { headers }).then((res) =>
+      res.json()
+    );
+    assert.equal(second.focus.pending, false);
+    assert.equal(second.jobs.length, 1);
+
+    const prewarm = await fetch(`${api.base}${API_PREFIX}/prewarm`, {
+      method: 'POST',
+      headers,
+    }).then((res) => res.json());
+    assert.equal(prewarm.ok, true);
+    assert.equal(prewarm.warming, true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.deepEqual(warmed, [workspace.taskDir(workspace.state().activeViewId)]);
+  } finally {
+    await new Promise((resolve) => api.server.close(resolve));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('i18n: 英文词典覆盖 UI 文案且中文回退为原文', async () => {
+  const { en, zh } = await import('../src/i18n.js');
+  assert.equal(en['关闭'], 'Close');
+  assert.equal(en['打印出图'], 'Print / Export');
+  assert.equal(en['插件版本'], 'Plugin version');
+  assert.equal(en['搜索'], undefined);
+  assert.equal(zh['关闭'], '关闭');
+  assert.equal(zh['打印出图'], '打印出图');
+  assert.ok(Object.keys(en).length > 90);
+  for (const [key, value] of Object.entries(en)) {
+    assert.ok(key.length > 0);
+    assert.equal(typeof value, 'string');
+    assert.ok(value.length > 0);
+    assert.equal(zh[key], key);
   }
 });

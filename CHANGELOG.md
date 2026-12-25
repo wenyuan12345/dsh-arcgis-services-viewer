@@ -2,6 +2,36 @@
 
 All notable changes to `dsh-arcgis-services-viewer` are documented in this file.
 
+## 0.20.0
+
+- Add full UI localization for the workbench and settings page via `src/i18n.js`: all static labels, placeholders, status messages and client-side errors now follow the DSH locale (zh/en), with basemap titles translated by id/text and Chinese kept as the fallback.
+- Add Portal search pagination: `portal.searchItemsPage` / `searchPortal` accept a 1-based `start` and return `total`, `nextStart`, `hasMore`; `arcgis_search_portal` (and `GET /portal/search`) accept `start`, include pagination info in the result, and tell the assistant the next `start` value.
+- Make non-JS asset/file writes update promptly: writing `assets/*` or non-JS files under `src/` now nudges the Vite HMR boundary for `src/paint.js` (`reloadTargetForWrite`), so `writeViewFile` gets an immediate runtime applied report instead of waiting for the `/state` poll + `reapply` path. JS/ESM helpers are still hot-reloaded directly.
+- Add tests for i18n dictionaries, Portal search pagination and non-JS write reload targets (32 tests total).
+
+## 0.19.3
+
+- Warm up the Vite runtime earlier: the session header launcher calls `POST /prewarm` as soon as it mounts, which starts Vite and pre-transforms the active view's `runtime/core.js` and `src/paint.js` (including dependency optimization) in the background before the ArcGIS panel is opened.
+- Add `GET /pending` combining pending jobs and focus signals into one request; the launcher now polls this single endpoint every 600 ms when visible (3 s when hidden, first poll 300 ms) instead of two endpoints every 1.2 s, shortening agent-triggered panel auto-open latency.
+- `ViteRuntimeManager.prewarm` deduplicates concurrent calls per view, caches warmed views and clears the cache when the view is released or the runtime stops.
+
+## 0.19.2
+
+- Add an explicit task-intent gate to the prompt: "load/add a service" requests must stop after loading and must not auto-style or write `paint.js`; styling/visualization only starts when the user asks for colors, styles, labels or visualization (or asks to load and style together).
+- Clarify in the `arcgis_add_service_to_map` result that a load-only request ends there, and align the `arcgis_add_service_to_map` / `arcgis_write_paint` tool descriptions so the assistant never auto-styles after a load-only request.
+
+## 0.19.1
+
+- Replace the styling "1+1" prompt with a Draft-first two-phase workflow: the first draft is written as one complete `paint.js` design and handed to the user for review without screenshot self-review or self-initiated rewrites; only user-requested previews/exports or a user-feedback adjustment round may use one `arcgis_print_view` + `read_image` diagnosis followed by one responsive rewrite.
+- Align tool wording with Draft-first: remove "Only change one aspect per call" from `arcgis_write_paint`, state that `arcgis_print_view` must never be used to self-review the first draft, and append a first-draft hand-off reminder to successful `arcgis_write_paint` results and the `get_view_info` hint.
+
+## 0.19.0
+
+- Remove the disabled layout-printing and Portal-writing code paths: dropped legacy server/GP-server print helpers, the `/print/layout`, `/print/options` and `/portal/print-services` APIs, the runtime `printMap` command chain and unused Portal write/token-refresh/3D-basemap helpers. Quick screenshot export (PNG/JPG/image PDF) is unchanged.
+- Consolidate shared logic: Portal URL normalization now lives in `server/portal-url.cjs`, default Portal search item types are exported once from `portal.cjs`, and layer kind to ArcGIS class names live in `runtime-template/runtime/layer-kinds.js` for both Host tools and the browser runtime.
+- Shorten the duplicated `arcgis_add_layer` alias description so tool schemas share less repeated text.
+- CI and npm publish workflows now run `git diff --exit-code -- client.js` after `npm run build`, catching stale committed client bundles.
+
 ## 0.18.11
 
 - Speed up `arcgis_query_layer`: count, sample and distinct-value queries now run concurrently (up to 5 distinct fields in parallel) instead of stacking round trips.

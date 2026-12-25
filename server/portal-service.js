@@ -186,20 +186,20 @@ export async function checkPortalProfiles(config, portalId = '') {
   return result;
 }
 
-export async function searchPortal(config, { query = '', types, num = 100 } = {}) {
+export async function searchPortal(config, { query = '', types, num = 100, start = 1 } = {}) {
   const profile = config.activePortal();
   if (!profile) throw loginErrorFor(null);
   const list = Array.isArray(types) && types.length
     ? types
-    : ['Map Service', 'Feature Service', 'Image Service', 'Scene Service', 'WMS', 'WMTS', 'WFS', 'Vector Tile Service', 'OGCFeatureServer', 'Web Map', 'Web Scene', '3DTiles Service', 'Oriented Imagery Layer', 'GeoJSON', 'CSV'];
+    : portal.DEFAULT_SEARCH_TYPES;
   const lookupSource = profile.signedIn ? sourceOf(profile) : anonymousSource(profile);
   try {
-    const items = await portal.searchItems(lookupSource, { query, types: list, num });
+    const page = await portal.searchItemsPage(lookupSource, { query, types: list, num, start });
     return {
       portal: { id: profile.id, name: profile.name, url: profile.url },
       signedIn: Boolean(profile.signedIn),
       anonymous: !profile.signedIn,
-      items: items.map((item) => ({
+      items: page.items.map((item) => ({
         itemId: item.id || '',
         title: item.title || item.url || '',
         type: item.type || '',
@@ -207,6 +207,11 @@ export async function searchPortal(config, { query = '', types, num = 100 } = {}
         owner: item.owner || '',
         snippet: item.snippet || '',
       })),
+      total: page.total,
+      start: page.start,
+      num: page.num,
+      nextStart: page.nextStart,
+      hasMore: page.hasMore,
     };
   } catch (err) {
     const message = err?.message || String(err);
@@ -274,24 +279,6 @@ export async function portalAuthForRuntime(config) {
     return { url: profile.url, token };
   } catch {
     return { url: profile.url, token: '', unavailable: true };
-  }
-}
-
-export async function portalPrintingServices(config) {
-  const profile = activePortalProfile(config);
-  if (!profile) return [];
-  try {
-    const list = await portal.printingServices(sourceOf(profile));
-    return (list || []).map((service, index) => ({
-      id: `portal:${profile.id}:${index}`,
-      kind: 'portal',
-      title: `${profile.name || profile.url} · 打印服务`,
-      url: service.url,
-      portalId: profile.id,
-      portalName: profile.name || profile.url,
-    }));
-  } catch {
-    return [];
   }
 }
 

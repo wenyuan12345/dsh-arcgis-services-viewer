@@ -35,6 +35,13 @@ const MIME_TYPES = {
 
 const toPosix = (value) => String(value || '').replace(/\\/g, '/');
 
+// JS/ESM helper modules are hot-reloaded directly; assets and other files are
+// not Vite modules, so nudge the paint.js entry to re-apply the view promptly.
+export function reloadTargetForWrite(relPath) {
+  const rel = toPosix(relPath).replace(/^\/+/, '');
+  return /^src\/.*\.(?:m?js)$/i.test(rel) ? rel : 'src/paint.js';
+}
+
 function resolvePackageRoot(name, fromFile) {
   const require = createRequire(fromFile);
   const candidates = [
@@ -213,6 +220,8 @@ export class ViteRuntimeManager {
     this.baseUrl = '';
     this.startPromise = null;
     this.ensuredViews = new Set();
+    this.warmedViews = new Set();
+    this.prewarmPromises = new Map();
     this.apiHandler = null;
   }
 
@@ -401,6 +410,40 @@ export class ViteRuntimeManager {
     return `${base}/${encoded}/`;
   }
 
+  // Start Vite and pre-transform the runtime entry + paint.js in the background
+  // so the first time the panel opens most transform/optimize work is already
+  // done. Safe to call repeatedly and concurrently.
+  prewarm(viewDir) {
+    const dir = path.resolve(viewDir);
+    if (this.warmedViews.has(dir)) return Promise.resolve(true);
+    const existing = this.prewarmPromises.get(dir);
+    if (existing) return existing;
+    const task = this._prewarm(dir)
+      .catch(() => false)
+      .then((ok) => {
+        if (ok) this.warmedViews.add(dir);
+        return ok;
+      })
+      .finally(() => {
+        this.prewarmPromises.delete(dir);
+      });
+    this.prewarmPromises.set(dir, task);
+    return task;
+  }
+
+  async _prewarm(viewDir) {
+    const viewUrl = await this.viewUrl(viewDir);
+    const server = this.server;
+    if (!server || typeof server.warmupRequest !== 'function') return false;
+    const base = this.baseUrl.replace(/\/$/, '');
+    if (!viewUrl.startsWith(`${base}/`)) return false;
+    const rel = viewUrl.slice(base.length).replace(/^\/+/, '');
+    if (!rel) return false;
+    await server.warmupRequest(`/${rel}runtime/core.js`);
+    await server.warmupRequest(`/${rel}src/paint.js`);
+    return true;
+  }
+
   notifyChange(viewDir, relPath = 'src/paint.js') {
     if (!this.server?.watcher) return false;
     try {
@@ -432,6 +475,8 @@ export class ViteRuntimeManager {
           /* best effort */
         }
         this.ensuredViews.delete(dir);
+        this.warmedViews.delete(dir);
+        this.prewarmPromises.delete(dir);
       })();
   }
 
@@ -440,6 +485,8 @@ export class ViteRuntimeManager {
     this.server = null;
     this.baseUrl = '';
     this.startPromise = null;
+    this.warmedViews.clear();
+    this.prewarmPromises.clear();
     if (!server) return;
     try {
       await server.close();

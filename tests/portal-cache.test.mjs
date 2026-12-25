@@ -1,8 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
 import portal from '../server/portal.cjs';
 import arcgis from '../server/arcgis.cjs';
+import { PluginConfig } from '../server/config.js';
+import { searchPortal } from '../server/portal-service.js';
 
 async function startServer(handler) {
   const server = http.createServer(handler);
@@ -129,5 +134,88 @@ test('arcgis: 服务目录缓存有容量上限，过期来源不会无限增长
     assert.equal(requests, 131);
   } finally {
     await closeServer(mock.server);
+  }
+});
+
+test('portal: 搜索分页返回 total/nextStart 并支持 start 翻页', async () => {
+  let lastQuery = {};
+  const mock = await startServer((req, res) => {
+    const url = new URL(req.url || '/', 'http://localhost');
+    res.setHeader('content-type', 'application/json; charset=utf-8');
+    if (url.pathname !== '/portal/sharing/rest/search') {
+      res.statusCode = 404;
+      res.end('{}');
+      return;
+    }
+    lastQuery = Object.fromEntries(url.searchParams.entries());
+    const start = Number(url.searchParams.get('start') || 1);
+    const makeItem = (id, title) => ({
+      id,
+      title,
+      type: 'Map Service',
+      url: `https://example.test/${id}/MapServer`,
+    });
+    if (start <= 1) {
+      res.end(
+        JSON.stringify({
+          total: 3,
+          start: 1,
+          num: 2,
+          nextStart: 3,
+          results: [makeItem('a', 'Service A'), makeItem('b', 'Service B')],
+        })
+      );
+      return;
+    }
+    res.end(
+      JSON.stringify({
+        total: 3,
+        start,
+        num: 2,
+        nextStart: -1,
+        results: [makeItem('c', 'Service C')],
+      })
+    );
+  });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-portal-page-'));
+  try {
+    const source = { url: `${mock.base}/portal`, token: 'token' };
+    const first = await portal.searchItemsPage(source, {
+      query: '',
+      types: ['Map Service'],
+      num: 2,
+      start: 1,
+    });
+    assert.equal(lastQuery.start, '1');
+    assert.equal(lastQuery.num, '2');
+    assert.equal(first.total, 3);
+    assert.equal(first.items.length, 2);
+    assert.equal(first.nextStart, 3);
+    assert.equal(first.hasMore, true);
+
+    const second = await portal.searchItemsPage(source, {
+      query: '',
+      types: ['Map Service'],
+      num: 2,
+      start: first.nextStart,
+    });
+    assert.equal(lastQuery.start, '3');
+    assert.equal(second.total, 3);
+    assert.deepEqual(second.items.map((item) => item.id), ['c']);
+    assert.equal(second.nextStart, null);
+    assert.equal(second.hasMore, false);
+    assert.deepEqual(await portal.searchItems(source, { start: 1, num: 2 }), first.items);
+
+    const config = new PluginConfig({ rootDir: dir });
+    config.upsertPortal({ url: `${mock.base}/portal`, username: 'public' });
+    const result = await searchPortal(config, { query: 'service', num: 2, start: 1 });
+    assert.equal(result.total, 3);
+    assert.equal(result.start, 1);
+    assert.equal(result.nextStart, 3);
+    assert.equal(result.hasMore, true);
+    assert.deepEqual(result.items.map((item) => item.itemId), ['a', 'b']);
+  } finally {
+    await closeServer(mock.server);
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

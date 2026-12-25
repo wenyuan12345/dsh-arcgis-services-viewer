@@ -15,13 +15,13 @@ import {
 } from './basemap-spatial-reference.js';
 import portal from './portal.cjs';
 import { JobQueue } from './jobs.js';
-import { buildImagePdf, executeLayoutPrint } from './print.js';
+import { buildImagePdf } from './print.js';
+import { reloadTargetForWrite } from './vite-runtime.js';
 import {
   activatePortal,
   activePortalProfile,
   checkPortalProfiles,
   portalAuthForRuntime,
-  portalPrintingServices,
   removePortal,
   savePortal,
   searchPortal,
@@ -166,20 +166,6 @@ function sendFile(res, file, { cache = 'no-store' } = {}) {
     'cache-control': cache,
   });
   fs.createReadStream(file).pipe(res);
-}
-
-function printServiceList(config, portalServices) {
-  const list = [...portalServices];
-  const customUrl = String(config.get().print.serviceUrl || '').trim();
-  if (customUrl) {
-    list.push({
-      id: 'custom',
-      kind: 'custom',
-      title: '自定义打印服务',
-      url: customUrl,
-    });
-  }
-  return list;
 }
 
 function parseTypes(value) {
@@ -346,22 +332,11 @@ export function createApiHandler({
           query: url.searchParams.get('q') || '',
           types: parseTypes(url.searchParams.get('types')),
           num: Math.min(200, Math.max(1, Number(url.searchParams.get('num')) || 100)),
+          start: Math.max(1, Math.floor(Number(url.searchParams.get('start')) || 1)),
         });
         sendJson(res, 200, { ok: true, ...result });
         return;
       }
-      if (req.method === 'GET' && route === '/portal/print-services') {
-        const portalServices = await portalPrintingServices(pluginConfig);
-        const services = printServiceList(pluginConfig, portalServices);
-        sendJson(res, 200, {
-          ok: true,
-          services,
-          defaultServiceId: services[0]?.id || '',
-          customServiceUrl: pluginConfig.get().print.serviceUrl || '',
-        });
-        return;
-      }
-
       if (req.method === 'GET' && route === '/basemaps') {
         const includePortal = url.searchParams.get('portal') === '1';
         const tianditu = TIANDITU_ORDER.map((id) => {
@@ -411,52 +386,6 @@ export function createApiHandler({
         return;
       }
 
-      if (req.method === 'GET' && route === '/print-options') {
-        const portalServices = await portalPrintingServices(pluginConfig);
-        const services = printServiceList(pluginConfig, portalServices);
-        sendJson(res, 200, {
-          ok: true,
-          printServices: services,
-          defaultPrintServiceId: services[0]?.id || '',
-          printServiceUrl: services[0]?.url || '',
-          layouts: [
-            { id: 'A4 Landscape', title: 'A4 横向' },
-            { id: 'A4 Portrait', title: 'A4 纵向' },
-            { id: 'A3 Landscape', title: 'A3 横向' },
-            { id: 'A3 Portrait', title: 'A3 纵向' },
-          ],
-          formats: ['pdf', 'png', 'jpg'],
-        });
-        return;
-      }
-
-      if (req.method === 'POST' && route === '/print/layout') {
-        workspace.init();
-        const body = await readBody(req);
-        const viewId = String(body.viewId || workspace.state().activeViewId || '');
-        if (!viewId || !workspace.viewExists(viewId)) throw new Error('视图不存在');
-        const printed = await executeLayoutPrint({
-          config: pluginConfig,
-          printServiceId: body.printServiceId || body.print_service || '',
-          webMapJson: body.webMapJson || body.webMap || body.web_map_as_json,
-          title: body.title || '',
-          layout: body.layout || 'A4 Landscape',
-          format: body.format || 'pdf',
-        });
-        const baseName = String(body.outputName || body.title || 'print')
-          .replace(/[\\/:*?"<>|]+/g, '_')
-          .slice(0, 80) || 'print';
-        const output = workspace.writeOutput(viewId, `${baseName}-${Date.now()}.${printed.format}`, printed.buffer);
-        sendJson(res, 200, {
-          ok: true,
-          output,
-          format: printed.format,
-          serviceUrl: printed.serviceUrl,
-          taskUrl: printed.taskUrl,
-        });
-        return;
-      }
-
       if (req.method === 'POST' && route === '/print/quick-pdf') {
         workspace.init();
         const body = await readBody(req);
@@ -482,6 +411,33 @@ export function createApiHandler({
 
       if (req.method === 'GET' && route === '/jobs/pending') {
         sendJson(res, 200, { ok: true, jobs: jobQueue.listPending(sessionId) });
+        return;
+      }
+
+      if (req.method === 'GET' && route === '/pending') {
+        const focusState = focus?.consume ? focus.consume(sessionId) : { pending: false, count: 0 };
+        sendJson(res, 200, {
+          ok: true,
+          focus: focusState,
+          jobs: jobQueue.listPending(sessionId),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && route === '/prewarm') {
+        workspace.init();
+        const state = workspace.state();
+        let warming = false;
+        if (
+          viteRuntime &&
+          typeof viteRuntime.prewarm === 'function' &&
+          state.activeViewId &&
+          workspace.viewExists(state.activeViewId)
+        ) {
+          warming = true;
+          Promise.resolve(viteRuntime.prewarm(workspace.taskDir(state.activeViewId))).catch(() => {});
+        }
+        sendJson(res, 200, { ok: true, warming });
         return;
       }
 
@@ -699,7 +655,7 @@ export function createApiHandler({
             body.content ?? body.code ?? '',
             { encoding: body.encoding === 'base64' ? 'base64' : 'utf8' }
           );
-          viteRuntime?.notifyChange(workspace.taskDir(viewId), result.path);
+          viteRuntime?.notifyChange(workspace.taskDir(viewId), reloadTargetForWrite(result.path));
           sendJson(res, 200, { ok: true, ...result });
           return;
         }

@@ -1,26 +1,27 @@
 // ArcGIS Enterprise Portal 客户端：账号密码换 token、搜索服务条目。
 // 只做 Portal 内容浏览；服务的元数据和图层仍由 arcgis.cjs 处理。
 const { fetchWithFallback, describeFetchError } = require('./net.cjs');
+const { normalizePortalUrl } = require('./portal-url.cjs');
 
 const tokenCache = new Map(); // portal|username -> { token, expiresAt }
-const tokenRefreshListeners = new Set();
-
-function onTokenRefresh(listener) {
-  if (typeof listener !== 'function') return () => {};
-  tokenRefreshListeners.add(listener);
-  return () => tokenRefreshListeners.delete(listener);
-}
-
-function notifyTokenRefresh(portal, username) {
-  const payload = { url: normalizePortalUrl(portal), username: String(username || '') };
-  for (const listener of tokenRefreshListeners) {
-    try {
-      listener(payload);
-    } catch {
-      /* ignore */
-    }
-  }
-}
+const DEFAULT_SEARCH_TYPES = [
+  'Map Service',
+  'Feature Service',
+  'Scene Service',
+  'Image Service',
+  'WMS',
+  'WMTS',
+  'WFS',
+  'Vector Tile Service',
+  'OGCFeatureServer',
+  '3DTiles Service',
+  'Oriented Imagery Layer',
+  'GeoJSON',
+  'CSV',
+  'Tile Layer',
+  'Web Map',
+  'Web Scene',
+];
 
 function isAuthTokenError(err) {
   const code = Number(err?.code);
@@ -28,13 +29,6 @@ function isAuthTokenError(err) {
   return /invalid.*token|token.*(?:invalid|expired|required|过期|无效)|498|499/i.test(
     String(err?.message || '')
   );
-}
-
-function normalizePortalUrl(value) {
-  let url = String(value || '').trim().replace(/\/+$/, '');
-  if (!url) return '';
-  url = url.replace(/\/sharing\/rest$/i, '').replace(/\/home$/i, '');
-  return url.replace(/\/+$/, '');
 }
 
 function tokenKey(portal, username) {
@@ -85,7 +79,6 @@ async function generateToken(portal, username, password) {
     expiresAt: Number(data.expires) || Date.now() + 30 * 60_000,
   };
   tokenCache.set(tokenKey(base, username), entry);
-  notifyTokenRefresh(base, username);
   return entry;
 }
 
@@ -269,109 +262,22 @@ async function portalJson(url, token, { force = false } = {}) {
   return data;
 }
 
-// Portal 写入接口（addItem / update / share）用 POST 表单。
-async function portalPost(url, token, params = {}) {
-  const body = new URLSearchParams();
-  for (const [key, value] of Object.entries(params)) {
-    if (value === undefined || value === null) continue;
-    if (Array.isArray(value)) body.set(key, value.join(','));
-    else if (typeof value === 'object') body.set(key, JSON.stringify(value));
-    else body.set(key, String(value));
-  }
-  if (token) body.set('token', token);
-  body.set('f', 'json');
-  let res;
-  try {
-    res = await fetchWithFallback(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body,
-      signal: AbortSignal.timeout(60_000),
-    });
-  } catch (err) {
-    throw new Error(`无法连接 Portal：${describeFetchError(err)}`);
-  }
-  const text = await res.text();
-  let data;
-  try {
-    data = JSON.parse(text);
-  } catch {
-    throw new Error(`Portal 返回非 JSON：${text.slice(0, 200)}`);
-  }
-  if (data?.error) {
-    const err = new Error(data.error.message || 'Portal 写入失败');
-    err.code = data.error.code;
-    throw err;
-  }
-  return data;
-}
-
-async function portalUser(source, token) {
-  const base = normalizePortalUrl(source.url);
-  const self = await portalJson(`${base}/sharing/rest/portals/self`, token);
-  const username = String(self?.user?.username || '').trim();
-  if (!username) throw new Error('Portal 未返回当前用户，请重新登录后再保存');
-  return { base, username, self };
-}
-
-// 在当前用户内容里新建 item。Web Map / Web Scene 的 data 稍后单独 update。
-async function addItem(source, fields = {}) {
-  return withPortalToken(source, async (token) => {
-    const { base, username } = await portalUser(source, token);
-    const result = await portalPost(
-      `${base}/sharing/rest/content/users/${encodeURIComponent(username)}/addItem`,
-      token,
-      fields
-    );
-    if (!result?.success || !result.id) {
-      throw new Error(result?.message || 'Portal 创建条目失败');
-    }
-    return { id: String(result.id), owner: username, ...fields };
-  });
-}
-
-// 更新 item 元数据或 data；同一接口，data 作为 JSON 字符串提交。
-async function updateItem(source, itemId, fields = {}) {
-  return withPortalToken(source, async (token) => {
-    const { base, username } = await portalUser(source, token);
-    const result = await portalPost(
-      `${base}/sharing/rest/content/users/${encodeURIComponent(username)}/items/${encodeURIComponent(itemId)}/update`,
-      token,
-      fields
-    );
-    if (!result?.success) throw new Error(result?.message || 'Portal 更新条目失败');
-    return result;
-  });
-}
-
-async function shareItem(source, itemId, { access = 'private' } = {}) {
-  return withPortalToken(source, async (token) => {
-    const base = normalizePortalUrl(source.url);
-    const org = access === 'org' || access === 'public';
-    const everyone = access === 'public';
-    const result = await portalPost(
-      `${base}/sharing/rest/content/items/${encodeURIComponent(itemId)}/share`,
-      token,
-      { org, everyone, groups: '' }
-    );
-    // Portal 的 share 接口没有 success 字段，成功时返回 itemId 和 notSharedWith。
-    if (!result?.itemId) throw new Error(result?.message || 'Portal 共享设置失败');
-    if (Array.isArray(result.notSharedWith) && result.notSharedWith.length) {
-      throw new Error(`部分内容未能共享：${result.notSharedWith.join('、')}`);
-    }
-    return result;
-  });
-}
-
 function luceneQuoted(value) {
   return String(value || '')
     .replace(/\\/g, '\\\\')
     .replace(/"/g, '\\"');
 }
 
-async function searchItems(source, { query = '', types = ['Map Service', 'Feature Service'], num = 100 } = {}) {
+async function searchItemsPage(
+  source,
+  { query = '', types = DEFAULT_SEARCH_TYPES, num = 100, start = 1 } = {}
+) {
   const portal = normalizePortalUrl(source.url);
   if (!portal) throw new Error('Portal 地址不能为空');
+  const pageStart =
+    Number.isFinite(Number(start)) && Number(start) >= 1 ? Math.floor(Number(start)) : 1;
+  const pageNum =
+    Number.isFinite(Number(num)) && Number(num) > 0 ? Math.floor(Number(num)) : 100;
   const typeQuery = types.map((type) => `type:"${luceneQuoted(type)}"`).join(' OR ');
   let q = `(${typeQuery})`;
   const text = String(query || '').trim();
@@ -381,9 +287,34 @@ async function searchItems(source, { query = '', types = ['Map Service', 'Featur
   }
   const url =
     `${portal}/sharing/rest/search?q=${encodeURIComponent(q)}` +
-    `&num=${num}&sortField=title&sortOrder=asc`;
+    `&num=${pageNum}&start=${pageStart}&sortField=title&sortOrder=asc`;
   const data = await withOptionalPortalToken(source, (token) => portalJson(url, token));
-  return (Array.isArray(data.results) ? data.results : []).filter((item) => item && item.id);
+  const items = (Array.isArray(data.results) ? data.results : []).filter(
+    (item) => item && item.id
+  );
+  const rawTotal = Number(data.total);
+  const total =
+    Number.isFinite(rawTotal) && rawTotal >= 0 ? Math.floor(rawTotal) : items.length;
+  let nextStart = null;
+  const rawNext = Number(data.nextStart);
+  if (Number.isFinite(rawNext) && rawNext > pageStart) {
+    nextStart = rawNext;
+  } else if (items.length > 0 && pageStart + items.length - 1 < total) {
+    nextStart = pageStart + items.length;
+  }
+  return {
+    items,
+    total,
+    start: pageStart,
+    num: pageNum,
+    nextStart,
+    hasMore: nextStart !== null,
+  };
+}
+
+async function searchItems(source, options = {}) {
+  const page = await searchItemsPage(source, options);
+  return page.items;
 }
 
 async function itemData(source, itemId) {
@@ -461,16 +392,6 @@ function normalizeBaseMap(raw) {
     baseMapLayers: layers,
     ...(referenceLayers.length ? { referenceLayers } : {}),
   };
-}
-
-// Portal 的组织默认底图：优先 defaultBasemap（栅格），其次 defaultVectorBasemap。
-async function defaultBasemap(source) {
-  const base = normalizePortalUrl(source.url);
-  const self = await withPortalToken(source, (token) =>
-    portalJson(`${base}/sharing/rest/portals/self`, token)
-  );
-  const raw = self?.defaultBasemap || self?.defaultVectorBasemap;
-  return normalizeBaseMap(raw);
 }
 
 // Portal 底图库：basemapGalleryGroupQuery 是一个 group 查询，组内条目通常是 Web Map。
@@ -604,132 +525,6 @@ async function basemaps(source) {
   return entry.pending;
 }
 
-// Portal 3D 底图库：3DBasemapGalleryGroupQuery 组内是 Web Scene，取 baseMap。
-async function sceneBasemaps(source) {
-  const base = normalizePortalUrl(source.url);
-  const token = await ensureToken(source);
-  const self = await withPortalToken(source, (t) =>
-    portalJson(`${base}/sharing/rest/portals/self`, t)
-  );
-  const list = [];
-  const seen = new Set();
-
-  const add = (item) => {
-    const def = normalizeBaseMap(item?.baseMap || item);
-    if (!def) return;
-    const id = String(item?.id || item?.itemId || def.title);
-    if (seen.has(id)) return;
-    seen.add(id);
-    list.push({ id, ...def });
-  };
-
-  const groupQuery =
-    self?.['3DBasemapGalleryGroupQuery'] || self?.default3DBasemapQuery || '';
-  const base2d = normalizeBaseMap(self?.defaultBasemap)?.baseMapLayers || [];
-  if (groupQuery) {
-    try {
-      const groups = await portalJson(
-        `${base}/sharing/rest/community/groups?q=${encodeURIComponent(groupQuery)}&num=20`,
-        token
-      );
-      const group = (groups.results || [])[0];
-      if (group) {
-        const items = await portalJson(
-          `${base}/sharing/rest/search?q=${encodeURIComponent(`group:${group.id}`)}&num=100`,
-          token
-        );
-        for (const item of items.results || []) {
-          if (item.type !== 'Web Scene') continue;
-          try {
-            const data = await portalJson(
-              `${base}/sharing/rest/content/items/${item.id}/data`,
-              token
-            );
-            const def = normalizeBaseMap(data?.baseMap);
-            if (!def) continue;
-            // 3D 底图的 VectorTileLayer 在离线/无 token 时常常 invalid style；
-            // 用 Portal 2D 默认底图铺底，保留 3D 的 SceneLayer（标注/建筑）。
-            const layers = def.baseMapLayers.filter((layer) => layer.type !== 'vector-tile');
-            const baseMapLayers = [...base2d, ...layers];
-            if (!baseMapLayers.length) continue;
-            const id = String(item.id);
-            if (seen.has(id)) continue;
-            seen.add(id);
-            list.push({
-              id,
-              title: item.title || def.title,
-              spatialReference:
-                Number(data?.spatialReference?.latestWkid || data?.spatialReference?.wkid) ||
-                def.spatialReference,
-              baseMapLayers,
-              ...(def.referenceLayers ? { referenceLayers: def.referenceLayers } : {}),
-            });
-          } catch {
-            /* 单个 Web Scene 读取失败不影响其他底图 */
-          }
-        }
-      }
-    } catch {
-      /* 没有 3D 底图组时只返回默认底图 */
-    }
-  }
-  if (!list.length && self?.defaultBasemap) {
-    add({ id: 'default', baseMap: self.defaultBasemap, title: self.defaultBasemap.title });
-  }
-  return list;
-}
-
-function extractPrintingServices(self, base) {
-  const helper = self?.helperServices || {};
-  const raw = [];
-  const keys = new Set(['printingService', 'printingService2D', 'print', 'printTask']);
-  for (const key of Object.keys(helper)) {
-    if (/print/i.test(key)) keys.add(key);
-  }
-  for (const key of keys) {
-    const value = helper[key];
-    if (!value) continue;
-    if (Array.isArray(value)) raw.push(...value);
-    else raw.push(value);
-  }
-  const out = [];
-  const seen = new Set();
-  for (const entry of raw) {
-    const rawUrl =
-      typeof entry === 'string'
-        ? entry.trim()
-        : String(entry?.url || entry?.serviceUrl || '').trim();
-    if (!rawUrl) continue;
-    let url = '';
-    try {
-      url = new URL(rawUrl, base.endsWith('/') ? base : `${base}/`).toString();
-    } catch {
-      continue;
-    }
-    if (!/^https?:\/\//i.test(url)) continue;
-    url = url.replace(/\/+$/, '');
-    const key = url.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push({
-      url,
-      title: String(entry?.title || entry?.name || '').trim(),
-    });
-  }
-  return out;
-}
-
-// 登录 Portal 后读取 portals/self 的 helperServices.printingService，
-// 自动发现门户配套的 PrintingTools 打印服务地址。
-async function printingServices(source = {}) {
-  const base = normalizePortalUrl(source?.url);
-  if (!base || !source?.signedIn) return [];
-  const self = await withPortalToken(source, (token) =>
-    portalJson(`${base}/sharing/rest/portals/self`, token)
-  );
-  return extractPrintingServices(self, base);
-}
-
 // 登录成功后读取门户和用户信息，供标题栏账户菜单显示。
 async function portalInfo(portal, token) {
   const base = normalizePortalUrl(portal);
@@ -754,6 +549,7 @@ async function signIn(profile = {}) {
 }
 
 module.exports = {
+  DEFAULT_SEARCH_TYPES,
   normalizePortalUrl,
   generateToken,
   ensureToken,
@@ -761,17 +557,11 @@ module.exports = {
   checkPortal,
   classifyPortalError,
   searchItems,
+  searchItemsPage,
   itemData,
   getItem,
-  addItem,
-  updateItem,
-  shareItem,
-  defaultBasemap,
   basemaps,
-  sceneBasemaps,
-  printingServices,
   portalInfo,
   signIn,
-  onTokenRefresh,
   isAuthTokenError,
 };

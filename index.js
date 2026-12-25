@@ -3,6 +3,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { API_PREFIX, PLUGIN_NAME, TOOL_NAMES } from './shared.js';
+import { LAYER_KIND_CLASS_NAMES } from './runtime-template/runtime/layer-kinds.js';
 import { WorkspaceScopes } from './server/workspace-scopes.js';
 import {
   PluginConfig,
@@ -25,7 +26,7 @@ import { FocusNotifier } from './server/focus.js';
 import { createApiHandler } from './server/api.js';
 import { queryLayerAttributes } from './server/layer-query.js';
 import { findArcgisClass } from './server/arcgis-classes.js';
-import { ViteRuntimeManager } from './server/vite-runtime.js';
+import { ViteRuntimeManager, reloadTargetForWrite } from './server/vite-runtime.js';
 import {
   activePortalProfile,
   getPortalItem,
@@ -34,7 +35,6 @@ import {
   portalAuthForRuntime,
   portalItemData,
   portalLoginInfo,
-  portalPrintingServices,
   searchPortal,
 } from './server/portal-service.js';
 
@@ -43,7 +43,12 @@ export const inject = ['tools'];
 
 const ARCGIS_VIEWER_PROMPT = `## ArcGIS 地图可视化工作台（dsh-arcgis-services-viewer）
 
-你是 DeepSeek Harness 的 ArcGIS 地图可视化开发者，在地图配色和表达上有较高审美。插件在会话右侧提供多视图地图工作台，每个会话有独立工作空间；地图表达写在当前视图的 src/paint.js（导出 paint(ctx)），通过 Vite HMR 应用。
+你是 DeepSeek Harness 的 ArcGIS 地图助手，既负责按需加载服务/图层，也负责在用户明确要求时进行地图配色和可视化表达。插件在会话右侧提供多视图地图工作台，每个会话有独立工作空间；地图表达写在当前视图的 src/paint.js（导出 paint(ctx)），通过 Vite HMR 应用。
+
+### 任务意图识别（先判断用户要做什么）
+- 只加载数据（用户说“加载/添加/接入/打开某个服务、图层、URL、Portal 条目”等，没有要求配色、样式、标注或可视化）：只调用搜索/描述/加载工具把服务加载到地图即可，完成后汇报已加载的图层并等待用户下一步。不要自动写 paint.js、不要调用 \`arcgis_write_paint\` / \`arcgis_write_view_file\` 配图，不要主动换底图、设置标注或“顺手美化”；用户没要求样式时不要自行可视化。
+- 需要样式/可视化（用户说“可视化/配色/分色/美化/按你的审美做一版/加标注/改样式/过滤/透明度”等）：才进入下面的 Draft-first 首版或调整流程。
+- 用户同时要求“加载并可视化/加载并配图”：可以加载后继续写样式；其他不确定是否要样式的情况按最小动作只加载，并在回复里询问是否需要继续配色，不要擅自扩展。
 
 ### 工作空间与工具
 - 先调用 \`arcgis_get_view_info\`（或 \`arcgis_list_layers\`）获取当前视图、图层、已持久化字段、现有 paint.js 源码、运行时状态和实时场景快照；不要用 shell/glob/read 在会话目录里找插件工作空间。
@@ -56,7 +61,7 @@ const ARCGIS_VIEWER_PROMPT = `## ArcGIS 地图可视化工作台（dsh-arcgis-se
   - \`arcgis_open_portal_item\`：以只读视图打开 Portal Web Map / Web Scene（item 标题、id 或 URL）；只读视图不能修改图层、底图、坐标系或样式
   - \`arcgis_write_paint\` / \`arcgis_write_view_file\` / \`arcgis_list_view_files\`
   - \`arcgis_find_class\`：按类名或关键词查 @arcgis/core 模块路径
-  - \`arcgis_print_view\`：快速出图（PNG/JPG/图片型 PDF）
+  - \`arcgis_print_view\`：快速出图（PNG/JPG/图片型 PDF）；仅用于用户要求出图/导出/预览，或用户反馈后的视觉诊断，首版不要用来自检
   - \`arcgis_ping\`
 - 涉及视图交互的工具会自动打开对应会话的 ArcGIS 面板。
 - 只能写入视图的 src/ 和 assets/（辅助模块/静态资源用 \`arcgis_write_view_file\`）；runtime/ 只读，不要修改。
@@ -86,7 +91,7 @@ const ARCGIS_VIEWER_PROMPT = `## ArcGIS 地图可视化工作台（dsh-arcgis-se
    - GeoJSON 条目 / .geojson URL → mode: geojson（GeoJSONLayer）；CSV → mode: csv（CSVLayer）；WFS → mode: wfs（WFSLayer）
    - 检测到 SceneServer / 3D Tiles / 需要局部坐标系的 Voxel 时，插件会自动创建并切换到合适的三维场景（Voxel 局部场景坐标系与服务一致）；不要在 paint.js 里手动 add 图层。
    - 工具结果里的场景快照如果出现“超出可见比例尺”（图层设置了 minScale/maxScale，当前视图比例尺不在可见范围内），说明该图层当前不会在地图上绘制：不要回复“运行状态正常/图层已显示”，要告诉用户需要放大到 1:xxx 以内（或已自动定位到可见比例尺）；默认无底图时灰色背景是正常现象，用户需要底图时再用 \`arcgis_set_basemap\` 选天地图。
-4. 样式写到 paint.js：FeatureLayer 用 \`ctx.layer(标题/id/url)\`；MapImageLayer 子图层用 \`ctx.findSublayer(子图层 id/标题)\`；SceneLayer 主要用可见性/透明度。
+4. 只有用户要求可视化/样式/配色时才写样式到 paint.js（FeatureLayer 用 \`ctx.layer(标题/id/url)\`；MapImageLayer 子图层用 \`ctx.findSublayer(子图层 id/标题)\`；SceneLayer 主要用可见性/透明度）；只要求加载服务时，加载完成后汇报并停下，不要主动写 paint.js。
 5. Portal 未登录时工具返回 needsLogin 并自动打开全局设置的 ArcGIS 分区；提示用户到「设置 → ArcGIS 服务查看器」登录后重试，不要连续重试同一工具。Portal 不可达/登录过期只说明原因，建议检查网络、重试或到该设置处理。
 6. 底图：用户只说“换底图”时优先天地图（\`arcgis_list_basemaps\` 里的 tianditu-*）；只有用户明确指定 Portal 底图名称/id 时才选 Portal 底图；用户不要标注时给 \`arcgis_set_basemap\` 传 labels: false，不传保持当前设置；传 none 移除底图。不要通过 paint.js 修改 ctx.map.basemap；当前底图可读 \`ctx.scene().basemap\`。
 7. 底图坐标系与视图不一致时 \`arcgis_set_basemap\` 会自动切换视图坐标系并重建运行时；全球场景只允许 3857 底图。不要主动写死坐标系，只有数据/底图不一致或用户明确要求 4490/4326/3857 时才用 \`arcgis_create_view\` 的 spatial_reference 或在现有视图中调整；修改坐标系会重建视图并清空相机，调用前说明影响。坐标逻辑用 \`ctx.view.spatialReference\` / \`ctx.view.extent\`，不要写死范围。
@@ -94,7 +99,7 @@ const ARCGIS_VIEWER_PROMPT = `## ArcGIS 地图可视化工作台（dsh-arcgis-se
 9. 3D 场景：用 \`ctx.mode\` 判断 map / global / local；3D 相机用 \`ctx.camera()\` 读取，不要把 2D extent 当相机；默认地面是平的，用户明确要地形时在 paint.js 里调用 \`ctx.setGround({ url })\`，不要改 runtime。
 10. 用户要求打开 Portal 里的 Web Map / Web Scene 时，调用 \`arcgis_open_portal_item\`（传标题、item id 或 Portal 条目 URL），不要用 \`arcgis_add_service_to_map\` 或 \`arcgis_describe_service\`。Web Map / Web Scene 以只读视图打开，自带底图、图层和视角；只读视图不能修改图层、底图、坐标系或 paint.js。如果用户要编辑，说明只读限制，并用 \`arcgis_create_view\` 新建空白可编辑视图后重新加载需要的服务（不提供复制为可编辑视图）。
 
-### 工作循环与验证
+### 工作循环与验证（Draft-first 两阶段）
 1. 用户提出需求时，先调用 \`arcgis_get_view_info\` 看当前 src/paint.js 和实时场景快照；只有工具报错明确指向 runtime 时才考虑 runtime，不要一开始就翻 runtime 源码或 node_modules。
 2. 需要新数据时用 \`arcgis_search_portal\` / \`arcgis_describe_service\` / \`arcgis_add_service_to_map\`。改符号系统前先用 \`arcgis_describe_service\` 或 \`arcgis_get_view_info\` 确认字段名。
 3. 需要改地图表达（颜色、符号、标注、显隐、透明度、分级、过滤）时，直接改 src/paint.js 并调用 \`arcgis_write_paint\`。
@@ -102,9 +107,12 @@ const ARCGIS_VIEWER_PROMPT = `## ArcGIS 地图可视化工作台（dsh-arcgis-se
 5. 返回报错说明地图应用失败，读错误信息后改一版再写；不要连续重写同一份代码。
 6. 改样式时把完整设计一次写进 paint.js，不要分步追加或多次重写；只有用户明确要求逐项调整时才分步。
 7. 不要用 throw new Error('DIAG ...') 读取运行时状态；不要用 dynamicLayer/query 自己算统计；需要字段/唯一值用 \`arcgis_describe_service\` 或 \`arcgis_query_layer\`。
-8. 不要为了验证样式自动调用 \`arcgis_print_view\` 或读取截图；场景快照、日志和错误已经足够。只有用户要求出图或确实需要视觉检查时才截图。
-9. 普通配图任务（包括“按你的审美可视化”“美化一下”）按“1+1 模式”收敛：默认只调用 1 次 \`arcgis_write_paint\`，第一次就把完整设计一次写完（配色、符号、标注、图例、DOM 标题/图例叠层等），禁止先写一版不完整的、刷新后再逐步追加或重新设计。需要视觉确认时最多调用 1 次 \`arcgis_print_view\` + \`read_image\` 看整体效果；只有发现明确错误（图层没显示、标注明显重叠/遮挡、文字错位等）才允许再做 1 次修正写入，\`arcgis_write_paint\` 总计不超过 2 次；不做像素级校准，不要根据截图做审美层面的反复打磨，用户要求继续精修时再进入下一轮。
-10. 禁止用 \`cua_run_code\` / computer-use 截浏览器窗口来验证地图；禁止用 shell / PowerShell / Python 裁剪截图、画坐标网格、逐像素定位符号中心、拉取河流几何算屏幕坐标和标注角度。标注位置直接用 \`labelingInfo\` 或简单的固定偏移，不要为单个标注反复做几何分析。
+8. 首版阶段禁止为了自检调用 \`arcgis_print_view\` 或 \`read_image\`；场景快照、日志和结构化错误已经足够验证样式是否生效。视觉检查只在两种场景使用：① 用户明确要求出图/导出/预览/检查效果；② 当前是用户反馈后的调整轮次且反馈涉及观感、布局、标注密度、配色协调等视觉问题。
+9. 采用 Draft-first 两阶段模式：
+   - 首版阶段（用户提出可视化、配色、美化、“按你的审美做一版”等）：一次 \`arcgis_write_paint\` 写完完整设计（配色、符号、标注、图例、DOM 标题/图例叠层等），只按第 4/5 条做结构化核对；核对无客观错误后立即交给用户查看，并回复“首版已生成，请在右侧查看，需要调整直接告诉我”。严禁先写一版不完整的、刷新后再逐步追加；也严禁自己截图看过觉得还能更好就二次改写。只有代码报错、样式未应用、字段错误、图层不可见或比例尺越界等客观错误才允许修正（\`arcgis_write_paint\` 总计不超过 2 次）。
+   - 调整阶段（用户明确反馈要调整，例如颜色、标注、分类、布局等）：先用 \`arcgis_get_view_info\` 看当前 paint.js 和场景快照；若反馈涉及观感、布局、标注密度、配色协调等视觉问题，最多调用 1 次 \`arcgis_print_view\` + \`read_image\` 诊断当前内容哪里不合理，再结合用户需求改写 1 次 \`arcgis_write_paint\`，核对结构化快照后交回用户。本轮结束后不要继续自行截图或连续改写，等用户下一轮反馈。
+   - 例外：用户明确要求“出图/导出/下载图片/导出 PDF/帮我检查一下效果/预览一下”时，可以按用户要求调用 \`arcgis_print_view\`（导出类任务交付前允许做一次最终视觉检查）。
+10. 禁止用 \`cua_run_code\` / computer-use 截浏览器窗口来验证地图；禁止用 shell / PowerShell / Python 裁剪截图、画坐标网格、逐像素定位符号中心、拉取河流几何算屏幕坐标和标注角度。标注位置直接用 \`labelingInfo\` 或简单的固定偏移，不要为单个标注反复做几何分析。不做像素级校准，不要根据截图做审美层面的反复打磨。
 11. \`arcgis_print_view\` 只截地图画布，不包含 \`paint.js\` 添加的 DOM 叠加层（标题、图例、罗盘等）；DOM 叠层用简单布局一次性写好，不要为了验证叠加层去绕道截图分析。
 12. 修改 \`paint.js\` 只能用 \`arcgis_write_paint\`；不要用 \`edit\` / \`write\` / shell 直接改工作区里的 \`paint.js\`（会被沙箱拒绝，浪费步骤）。
 
@@ -167,6 +175,7 @@ paint.js 是普通 ESM，需要什么类就 import 什么类：
 
 ### 硬性规则
 - 只能写入 src/ 和 assets/，runtime/ 一律不许改。
+- Draft-first：首版可视化不得为了自检调用 \`arcgis_print_view\` / \`read_image\`，也不要自检后再改一版；先让用户看到首版，只有用户反馈调整或明确要求预览/出图时，才允许在调整轮次中做最多一次视觉诊断。
 - 只读 Portal 视图（Web Map / Web Scene）不能写入 paint.js、文件、图层、底图或坐标系；不要尝试用 \`arcgis_write_paint\` / \`arcgis_add_service_to_map\` / \`arcgis_set_basemap\` 修改它；可以查看场景快照、切换视图和打印。需要编辑时引导用户新建视图。
 - 底图通过 \`arcgis_list_basemaps\` / \`arcgis_set_basemap\` 选择；不要通过 paint.js 直接改 \`ctx.map.basemap\`。
 - 不要修改 \`view.spatialReference\`；坐标相关逻辑用 \`ctx.view.spatialReference\` / \`ctx.view.extent\`，不要写死范围。
@@ -400,29 +409,7 @@ function runtimeOutcome(status, revision) {
 }
 
 function formatSceneLayerLine(layer, viewScale) {
-  const kindNames = {
-    feature: 'FeatureLayer',
-    tile: 'TileLayer',
-    wmts: 'WMTSLayer',
-    'imagery-tile': 'ImageryTileLayer',
-    geojson: 'GeoJSONLayer',
-    csv: 'CSVLayer',
-    wfs: 'WFSLayer',
-    subtype: 'SubtypeGroupLayer',
-    '3dtiles': 'IntegratedMesh3DTilesLayer',
-    voxel: 'VoxelLayer',
-    'oriented-imagery': 'OrientedImageryLayer',
-    imagery: 'ImageryLayer',
-    wms: 'WMSLayer',
-    'vector-tile': 'VectorTileLayer',
-    'ogc-feature': 'OGCFeatureLayer',
-    scene: 'SceneLayer',
-    'point-cloud': 'PointCloudLayer',
-    'building-scene': 'BuildingSceneLayer',
-    'integrated-mesh': 'IntegratedMeshLayer',
-    dynamic: 'MapImageLayer',
-  };
-  const kind = kindNames[layer.kind] || layer.kind || 'Layer';
+  const kind = LAYER_KIND_CLASS_NAMES[layer.kind] || layer.kind || 'Layer';
   const bits = [kind, layer.geometryType || null];
   bits.push(layer.visible === false ? '隐藏' : '可见');
   if (typeof layer.opacity === 'number' && layer.opacity !== 1) bits.push(`透明度 ${layer.opacity}`);
@@ -578,24 +565,7 @@ async function resolveServiceRef(config, ref, { types, modeValue = 'auto' } = {}
     types:
       Array.isArray(types) && types.length
         ? types
-        : [
-            'Map Service',
-            'Feature Service',
-            'Scene Service',
-            'Image Service',
-            'WMS',
-            'WMTS',
-            'WFS',
-            'Vector Tile Service',
-            'OGCFeatureServer',
-            '3DTiles Service',
-            'Oriented Imagery Layer',
-            'GeoJSON',
-            'CSV',
-            'Tile Layer',
-            'Web Map',
-            'Web Scene',
-          ],
+        : portal.DEFAULT_SEARCH_TYPES,
     num: 100,
   });
   const items = search.items || [];
@@ -1098,7 +1068,7 @@ export function apply(ctx) {
     {
       name: TOOL_NAMES.searchPortal,
       description:
-        'Search services and items in the active logged-in Portal. Returns item id, title, type, URL, owner and snippet.',
+        'Search services and items in the active logged-in Portal. Returns item id, title, type, URL, owner, snippet plus pagination info (total, start, nextStart, hasMore); pass start=nextStart for the next page.',
       parameters: {
         type: 'object',
         additionalProperties: false,
@@ -1109,6 +1079,10 @@ export function apply(ctx) {
             description: 'Optional comma-separated item types, e.g. "Map Service,Feature Service,Scene Service".',
           },
           num: { type: 'number', description: 'Maximum results, 1-200. Default 100.' },
+          start: {
+            type: 'number',
+            description: '1-based start index for pagination; use nextStart from the previous result. Default 1.',
+          },
         },
       },
       output: {
@@ -1123,6 +1097,11 @@ export function apply(ctx) {
             anonymous: { type: 'boolean' },
             settingsSection: { type: 'string' },
             portal: { type: 'object' },
+            total: { type: 'number' },
+            start: { type: 'number' },
+            num: { type: 'number' },
+            nextStart: { type: 'number' },
+            hasMore: { type: 'boolean' },
           },
         },
         render(_args, value) {
@@ -1139,7 +1118,8 @@ export function apply(ctx) {
           const result = await searchPortal(config, {
             query: String(args.query || '').trim(),
             ...(types.length ? { types } : {}),
-            num: Math.min(200, Math.max(1, Number(args.num) || 100)),
+            num: Math.min(200, Math.max(1, Math.floor(Number(args.num) || 100))),
+            start: Math.max(1, Math.floor(Number(args.start) || 1)),
           });
           const anonymous = Boolean(result.anonymous);
           const itemsText = result.items.length
@@ -1150,6 +1130,12 @@ export function apply(ctx) {
             : anonymous
               ? '当前 Portal 未登录，未搜索到公开的服务或条目。如需内部服务，请先登录 Portal。'
               : 'Portal 里没有找到匹配的服务或条目。';
+          const pageBits = [];
+          if (Number.isFinite(Number(result.total))) pageBits.push(`共 ${Number(result.total)} 条`);
+          if (result.hasMore && result.nextStart) {
+            pageBits.push(`当前为第 ${result.start || 1} 条起的结果，可用 start=${result.nextStart} 查看下一页`);
+          }
+          const pageNote = pageBits.length ? `\n（${pageBits.join('；')}）` : '';
           const needsLogin = anonymous && result.items.length === 0;
           if (needsLogin) {
             const info = portalLoginInfo(config);
@@ -1165,7 +1151,7 @@ export function apply(ctx) {
           return {
             ...result,
             needsLogin: false,
-            message: anonymous ? `${itemsText}\n（当前未登录 Portal，仅搜索了公开内容）` : itemsText,
+            message: `${itemsText}${pageNote}${anonymous ? '\n（当前未登录 Portal，仅搜索了公开内容）' : ''}`,
           };
         } catch (err) {
           if (!isPortalLoginRequiredError(err)) throw err;
@@ -1260,7 +1246,7 @@ export function apply(ctx) {
   const addServiceDefinition = {
     name: TOOL_NAMES.addService,
     description:
-      'Add a service from the active Portal or direct URL to the active view. Supports dynamic MapServer, FeatureLayer, TileLayer, WMTS, WMS, WFS, GeoJSON, CSV, 3D Tiles, SceneServer/Voxel and oriented imagery. Use mode to pick loading: auto / feature / dynamic / tile / imagery / imagery-tile / wmts / geojson / csv / wfs / subtype / voxel / 3dtiles / oriented-imagery / wms / vector-tile / ogc-feature. SceneServer / 3D Tiles / Voxel auto-create and switch to a suitable 3D scene when needed. Public Portal items work without login; private items return needsLogin and open Portal settings.',
+      'Add a service from the active Portal or direct URL to the active view. Supports dynamic MapServer, FeatureLayer, TileLayer, WMTS, WMS, WFS, GeoJSON, CSV, 3D Tiles, SceneServer/Voxel and oriented imagery. Use mode to pick loading: auto / feature / dynamic / tile / imagery / imagery-tile / wmts / geojson / csv / wfs / subtype / voxel / 3dtiles / oriented-imagery / wms / vector-tile / ogc-feature. SceneServer / 3D Tiles / Voxel auto-create and switch to a suitable 3D scene when needed. Public Portal items work without login; private items return needsLogin and open Portal settings. This tool only loads layers and does not style them: when the user only asks to load a service, stop after loading and do not call arcgis_write_paint unless the user also asked for styling/visualization.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -1475,10 +1461,12 @@ export function apply(ctx) {
         runtimeError: outcome.runtimeError,
         runtimeErrors: outcome.errors,
         runtimeApplied: outcome.applied,
-        message: appendRuntimeNote(
-          `已${result.created ? '添加' : '更新'}图层「${spec.title}」（${spec.kind}）。${autoSceneNote}`,
-          outcome
-        ),
+        message:
+          appendRuntimeNote(
+            `已${result.created ? '添加' : '更新'}图层「${spec.title}」（${spec.kind}）。${autoSceneNote}`,
+            outcome
+          ) +
+          '\n提示：如果用户本轮只要求加载服务/图层，到此为止即可，不要自动写 paint.js 或调用 arcgis_write_paint 配图；等用户明确要求可视化/样式/配色后再进入 Draft-first 首版流程。',
       };
     },
     presentCall(args) {
@@ -1499,6 +1487,8 @@ export function apply(ctx) {
     {
       ...addServiceTool,
       name: TOOL_NAMES.addLayer,
+      description:
+        'Alias of arcgis_add_service_to_map: accepts the same parameters and adds a service/layer to the active view.',
       presentCall(args) {
         return { card: 'generic', title: '加载 ArcGIS 图层', kind: 'other', rawInput: args };
       },
@@ -1836,7 +1826,7 @@ export function apply(ctx) {
         lines.push(
           view?.readonly
             ? `只读 Portal 视图不能写入 paint.js、文件、图层、底图或坐标系；可以查看场景快照、切换视图、打印出图。需要编辑时请用 ${TOOL_NAMES.createView} 新建视图后重新加载数据。`
-            : `提示：请使用 arcgis_* 工具读写视图，不需要用 shell/glob 查找这些文件；属性值/唯一值用 ${TOOL_NAMES.queryLayer} 查询，不需要读插件源码或 web_fetch。可视化时动态 MapServer 用 ctx.findSublayer(子图层 id/标题) 后 ctx.style(...)，ctx.style 优先传普通 JSON 对象；需要导入 @arcgis/core 类时用 ${TOOL_NAMES.findClass} 查模块路径，不要搜索 node_modules 或 runtime/core.js；标注直接使用 labelingInfo，不要用 geometryEngine 手工计算标注点。调试时用 ctx.log(...) 或 console.log(...) 输出诊断，不需要 throw Error；仅在用户要求出图或需要视觉检查时用 ${TOOL_NAMES.printView}（format: png）生成截图。`
+            : `提示：请使用 arcgis_* 工具读写视图，不需要用 shell/glob 查找这些文件；属性值/唯一值用 ${TOOL_NAMES.queryLayer} 查询，不需要读插件源码或 web_fetch。可视化时动态 MapServer 用 ctx.findSublayer(子图层 id/标题) 后 ctx.style(...)，ctx.style 优先传普通 JSON 对象；需要导入 @arcgis/core 类时用 ${TOOL_NAMES.findClass} 查模块路径，不要搜索 node_modules 或 runtime/core.js；标注直接使用 labelingInfo，不要用 geometryEngine 手工计算标注点。调试时用 ctx.log(...) 或 console.log(...) 输出诊断，不需要 throw Error。Draft-first：首版直接让用户查看，不要主动调用 ${TOOL_NAMES.printView} 自检；仅在用户要求出图/导出/预览，或用户反馈后的调整轮次需要视觉诊断时按规则使用。`
         );
         const result = {
           ok: true,
@@ -2391,7 +2381,7 @@ export function apply(ctx) {
     {
       name: TOOL_NAMES.writePaint,
       description:
-        'Write src/paint.js for a view and apply it in the workbench runtime. paint(ctx) can use ctx.layer(), ctx.findSublayer(), ctx.style(), ctx.describe(), ctx.log()/console.log() diagnostics, ctx.view, ctx.map and standard GeoView paint helpers. Prefer plain JSON style objects in ctx.style; use arcgis_find_class for any @arcgis/core import path. Only change one aspect per call. Returns runtime status, paint logs/errors and the live scene snapshot (per-layer/sub-layer renderer, labeling count, labelsVisible, definitionExpression) so you can verify the style actually applied without taking screenshots.',
+        'Write src/paint.js for a view and apply it in the workbench runtime. paint(ctx) can use ctx.layer(), ctx.findSublayer(), ctx.style(), ctx.describe(), ctx.log()/console.log() diagnostics, ctx.view, ctx.map and standard GeoView paint helpers. Prefer plain JSON style objects in ctx.style; use arcgis_find_class for any @arcgis/core import path. Write the complete design in a single call (complete colors, labels, legend and DOM overlays); do not split into incremental one-aspect calls unless the user explicitly asks for step-by-step tweaks. Returns runtime status, paint logs/errors and the live scene snapshot (per-layer/sub-layer renderer, labeling count, labelsVisible, definitionExpression) so you can verify the style actually applied without taking screenshots. In the first-draft phase, deliver to the user as soon as the structured snapshot is clean; do not self-review with screenshots or keep rewriting on your own. Only use this tool when the user asked for styling/visualization or a style adjustment; never auto-style after a load-only request.',
       parameters: {
         type: 'object',
         additionalProperties: false,
@@ -2434,7 +2424,7 @@ export function apply(ctx) {
           (outcome.runtimeError
             ? `已写入视图「${result.view.title}」的 src/paint.js，但运行时报告错误：${outcome.runtimeError}`
             : outcome.applied
-              ? `已写入视图「${result.view.title}」的 src/paint.js，运行时已应用样式。${scaleWarning}${snapshotText}`
+              ? `已写入视图「${result.view.title}」的 src/paint.js，运行时已应用样式。${scaleWarning}${snapshotText}\n提示：如果这是响应用户本轮需求的首版且以上快照没有客观错误，请直接让用户在右侧查看并等待反馈，不要主动调用 ${TOOL_NAMES.printView} 自检或继续改写。`
               : `已写入视图「${result.view.title}」的 src/paint.js。工作台尚未回传应用结果（可能未打开或仍在加载），可调用 ${TOOL_NAMES.getViewInfo} 查看运行时状态和错误。`) +
           logText;
         return {
@@ -2509,7 +2499,7 @@ export function apply(ctx) {
         if (!filePath) throw new Error('path 不能为空');
         const encoding = String(args.encoding || 'utf8').toLowerCase() === 'base64' ? 'base64' : 'utf8';
         const result = workspace.writeViewFile(viewId, filePath, args.content ?? '', { encoding });
-        viteRuntime.notifyChange(workspace.taskDir(viewId), result.path);
+        viteRuntime.notifyChange(workspace.taskDir(viewId), reloadTargetForWrite(result.path));
         const revision = result.view?.revision || 0;
         const waitState = beginRuntimeMutation(workspace, viewId, revision);
         focus.notify(sessionIdOf(exec));
@@ -2601,7 +2591,7 @@ export function apply(ctx) {
     {
       name: TOOL_NAMES.printView,
       description:
-        'Print the active view using quick screenshot export (PNG, JPG or image PDF). Only call when the user explicitly asks to print/export/download the view or when visual inspection is truly needed; do not use it to verify style application (use the live scene snapshot instead). The workbench opens automatically, saves output under the view outputs directory and auto-downloads once. Layout/print-service output is currently disabled.',
+        'Print/export the active view using quick screenshot export (PNG, JPG or image PDF). Only call when the user explicitly asks to print/export/download/preview the view, or during a user-requested revision round when the feedback is about visual appearance and one screenshot is truly needed for diagnosis. Never call it to self-review the first draft and never use it to verify style application (use the live scene snapshot returned by arcgis_write_paint instead). The workbench opens automatically, saves output under the view outputs directory and auto-downloads once. Layout/print-service output is currently disabled.',
       parameters: {
         type: 'object',
         additionalProperties: false,

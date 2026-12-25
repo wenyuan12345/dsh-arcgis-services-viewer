@@ -823,24 +823,187 @@
 }
 `;
 
+  // src/i18n.js
+  var EN = {
+    "\u5929\u5730\u56FE-\u77E2\u91CF\uFF08\u7403\u9762\u58A8\u5361\u6258\uFF09": "Tianditu Vector (Web Mercator)",
+    "\u5929\u5730\u56FE-\u77E2\u91CF\uFF08CGCS2000\uFF09": "Tianditu Vector (CGCS2000)",
+    "\u5929\u5730\u56FE-\u5F71\u50CF\uFF08\u7403\u9762\u58A8\u5361\u6258\uFF09": "Tianditu Imagery (Web Mercator)",
+    "\u5929\u5730\u56FE-\u5F71\u50CF\uFF08CGCS2000\uFF09": "Tianditu Imagery (CGCS2000)",
+    "\u5929\u5730\u56FE-\u5730\u5F62\uFF08\u7403\u9762\u58A8\u5361\u6258\uFF09": "Tianditu Terrain (Web Mercator)",
+    "\u5929\u5730\u56FE-\u5730\u5F62\uFF08CGCS2000\uFF09": "Tianditu Terrain (CGCS2000)",
+    "\u65E0\u5E95\u56FE": "No basemap",
+    "\u5E95\u56FE": "Basemap",
+    "\u5173\u95ED": "Close",
+    "\u4FDD\u5B58": "Save",
+    "\u53D6\u6D88": "Cancel",
+    "\u5220\u9664": "Delete",
+    "\u7F16\u8F91": "Edit",
+    "\u5237\u65B0": "Refresh",
+    "\u6807\u9898": "Title",
+    "\u672A\u77E5": "Unknown",
+    "\u767B\u5F55": "Sign in",
+    "\u9000\u51FA\u767B\u5F55": "Sign out",
+    "\u5DF2\u767B\u5F55": "Signed in",
+    "\u672A\u767B\u5F55": "Not signed in",
+    "\u672A\u914D\u7F6E": "Not configured",
+    "\u672A\u9009\u62E9": "Not selected",
+    "\u5728\u7EBF": "Online",
+    "\u79BB\u7EBF": "Offline",
+    "\u9700\u767B\u5F55": "Login required",
+    "\u5F02\u5E38": "Error",
+    "\u95E8\u6237": "Portal",
+    "\u5F53\u524D\u95E8\u6237": "Current portal",
+    "\u672A\u547D\u540D\u95E8\u6237": "Unnamed portal",
+    "\u95E8\u6237\u64CD\u4F5C": "Portal actions",
+    "{name} \u64CD\u4F5C": "Actions for {name}",
+    "\u6DFB\u52A0\u95E8\u6237": "Add portal",
+    "\u7F16\u8F91\u95E8\u6237": "Edit portal",
+    "\u8BBE\u4E3A\u5F53\u524D\u95E8\u6237": "Set as current portal",
+    "\u767B\u5F55\u8EAB\u4EFD\uFF1A{identity}": "Signed in as: {identity}",
+    "\u672A\u586B\u5199\u7528\u6237\u540D": "No username",
+    "\u8FD8\u6CA1\u6709\u4FDD\u5B58\u95E8\u6237\uFF1B\u70B9\u300C\u6DFB\u52A0\u95E8\u6237\u300D\u586B\u5199\u5730\u5740\u548C\u8D26\u53F7\u540E\u767B\u5F55\u3002": 'No portals saved yet. Click "Add portal" to enter the URL and account, then sign in.',
+    "\u540D\u79F0\uFF08\u53EF\u9009\uFF09": "Name (optional)",
+    "\u4F8B\u5982 GeoScene Enterprise": "e.g. GeoScene Enterprise",
+    "\u95E8\u6237\u5730\u5740": "Portal URL",
+    "\u7528\u6237\u540D": "Username",
+    "\u5BC6\u7801": "Password",
+    "\u5DF2\u4FDD\u5B58\uFF0C\u7559\u7A7A\u8868\u793A\u4E0D\u4FEE\u6539": "Saved; leave blank to keep unchanged",
+    "\u767B\u5F55\u5BC6\u7801": "Password",
+    "\u767B\u5F55\u5E76\u4FDD\u5B58": "Sign in and save",
+    "\u5DF2\u767B\u5F55\u5E76\u4FDD\u5B58 Portal": "Signed in and saved portal",
+    "\u5DF2\u4FDD\u5B58\u95E8\u6237": "Portal saved",
+    "\u6B63\u5728\u5237\u65B0\u95E8\u6237\u72B6\u6001\u2026": "Refreshing portal status\u2026",
+    "\u95E8\u6237\u72B6\u6001\u5DF2\u5237\u65B0": "Portal status refreshed",
+    "\u8FD9\u4E2A\u95E8\u6237\u8FD8\u6CA1\u6709\u4FDD\u5B58\u5BC6\u7801\uFF0C\u8BF7\u8865\u5145\u5BC6\u7801\u540E\u767B\u5F55": "No password is saved for this portal. Edit it and enter a password to sign in.",
+    "Portal \u5DF2\u767B\u5F55": "Portal signed in",
+    "\u5DF2\u5207\u6362\u5230\u95E8\u6237\uFF1A{name}": "Switched to portal: {name}",
+    "\u5DF2\u9000\u51FA\u767B\u5F55": "Signed out",
+    "\u5220\u9664\u95E8\u6237\u300C{name}\u300D\uFF1F": 'Delete portal "{name}"?',
+    "\u5DF2\u5220\u9664\u95E8\u6237": "Portal deleted",
+    "\u64CD\u4F5C\u5931\u8D25\uFF1A{error}": "Operation failed: {error}",
+    "\u8BFB\u53D6\u8BBE\u7F6E\u5931\u8D25\uFF1A{error}": "Failed to read settings: {error}",
+    "\u8BF7\u7A0D\u5019\u2026": "Please wait\u2026",
+    "\u63D2\u4EF6\u7248\u672C": "Plugin version",
+    "{count} \u4E2A\u95E8\u6237 \xB7 \u5F53\u524D\uFF1A{name} \xB7 {state}": "{count} portals \xB7 Current: {name} \xB7 {state}",
+    "\u5F53\u524D\u5B89\u88C5\u7684 ArcGIS \u670D\u52A1\u67E5\u770B\u5668\u7248\u672C\uFF1B\u5347\u7EA7\u5E76\u91CD\u542F\u540E\u4F1A\u5728\u8FD9\u91CC\u663E\u793A\u65B0\u7248\u672C\u3002": "Version of the installed ArcGIS services viewer. Upgrade and restart to show the new version here.",
+    "\u767B\u5F55 ArcGIS Enterprise Portal \u540E\u4F7F\u7528\u5730\u56FE\u548C\u4E09\u7EF4\u670D\u52A1\u6570\u636E\u6E90\uFF1BPortal \u8D26\u53F7\u548C\u56FE\u5C42\u7684\u670D\u52A1\u51ED\u636E\u4EC5\u4FDD\u5B58\u5728\u672C\u5730\u3002": "Sign in to ArcGIS Enterprise Portal to use maps and 3D services. Portal accounts and layer credentials are stored locally only.",
+    "\u5E95\u56FE\u8BBE\u7F6E\u5DF2\u4FDD\u5B58": "Basemap settings saved",
+    "\u5DF2\u6062\u590D\u5185\u7F6E\u9ED8\u8BA4 Token": "Restored the built-in default token",
+    "\u65B0\u89C6\u56FE\u9ED8\u8BA4\u5E95\u56FE": "Default basemap for new views",
+    "\u9ED8\u8BA4\u5E95\u56FE": "Default basemap",
+    "\u5929\u5730\u56FE\u6D4F\u89C8\u5668\u7AEF Token\uFF08\u7559\u7A7A\u4FDD\u6301\u5F53\u524D\uFF09": "Tianditu browser token (leave blank to keep current)",
+    "\u5DF2\u914D\u7F6E\u81EA\u5B9A\u4E49 Token\uFF0C\u8F93\u5165\u65B0\u503C\u53EF\u66FF\u6362": "Custom token configured; enter a new value to replace it",
+    "\u5F53\u524D\u4F7F\u7528\u5185\u7F6E\u9ED8\u8BA4 Token\uFF0C\u53EF\u9009\u586B\u81EA\u5B9A\u4E49 Token": "Using the built-in default token; optionally enter a custom token",
+    "\u5DF2\u4F7F\u7528\u81EA\u5B9A\u4E49 Token": "Using a custom token",
+    "\u4F7F\u7528\u5185\u7F6E\u9ED8\u8BA4 Token": "Using the built-in default token",
+    "\u9ED8\u8BA4\u663E\u793A\u5929\u5730\u56FE\u6807\u6CE8": "Show Tianditu labels by default",
+    "\u6062\u590D\u5185\u7F6E\u9ED8\u8BA4 Token": "Restore built-in default token",
+    "\u4FDD\u5B58\u5E95\u56FE\u8BBE\u7F6E": "Save basemap settings",
+    "\u914D\u7F6E ArcGIS Portal \u4E0E\u65B0\u89C6\u56FE\u9ED8\u8BA4\u5E95\u56FE\u3002\u4FDD\u5B58\u540E\u5DF2\u6253\u5F00\u7684\u5730\u56FE\u89C6\u56FE\u4F1A\u81EA\u52A8\u5237\u65B0 Portal \u8BA4\u8BC1\u3002": "Configure the ArcGIS Portal and the default basemap for new views. Saved portal changes refresh open map views automatically.",
+    "\u6253\u5370\u51FA\u56FE": "Print / Export",
+    "\u6B63\u5728\u751F\u6210\u56FE\u7247\u2026": "Generating image\u2026",
+    "\u5DF2\u751F\u6210 {name}": "Generated {name}",
+    "\u8F93\u51FA\u6587\u4EF6": "output file",
+    "\u6253\u5370\u5931\u8D25\uFF1A{error}": "Print failed: {error}",
+    "\u6B63\u5728\u51FA\u56FE\u2026": "Exporting\u2026",
+    "\u5FEB\u901F\u51FA\u56FE": "Quick export",
+    "\u9ED8\u8BA4\u4F7F\u7528\u89C6\u56FE\u540D\u79F0": "Defaults to the view name",
+    "\u8F93\u51FA\u683C\u5F0F": "Output format",
+    "PNG \u56FE\u7247": "PNG image",
+    "JPG \u56FE\u7247": "JPG image",
+    "PDF \u6587\u6863\uFF08\u56FE\u7247\u578B\uFF09": "PDF document (image-based)",
+    "\u5FEB\u901F\u51FA\u56FE\u76F4\u63A5\u622A\u53D6\u5F53\u524D\u89C6\u56FE\u753B\u9762\uFF0C\u652F\u6301 PNG\u3001JPG \u548C\u56FE\u7247\u578B PDF\u3002": "Quick export captures the current view directly as PNG, JPG or image-based PDF.",
+    "\u8BF7\u6C42\u5931\u8D25\uFF08HTTP {status}\uFF09": "Request failed (HTTP {status})",
+    "\u91CD\u547D\u540D\u89C6\u56FE": "Rename view",
+    "\u4FDD\u5B58\u4E2D\u2026": "Saving\u2026",
+    "\u89C6\u56FE\u540D\u79F0": "View name",
+    "\u8F93\u5165\u89C6\u56FE\u540D\u79F0": "Enter view name",
+    "\u5730\u56FE\u8FD0\u884C\u65F6\u5C1A\u672A\u5C31\u7EEA": "Map runtime is not ready yet",
+    "\u5730\u56FE\u8FD0\u884C\u65F6\u5730\u5740\u65E0\u6548": "Map runtime URL is invalid",
+    "\u8FD0\u884C\u65F6\u547D\u4EE4\u8D85\u65F6\uFF1A{cmd}": "Runtime command timed out: {cmd}",
+    "\u89C6\u56FE\u5DF2\u5207\u6362": "View switched",
+    "ArcGIS \u8FD0\u884C\u65F6\u9519\u8BEF": "ArcGIS runtime error",
+    "{id} \u6267\u884C\u5931\u8D25": "{id} failed",
+    "\u6392\u7248\u51FA\u56FE\u6682\u672A\u542F\u7528\uFF0C\u8BF7\u4F7F\u7528\u5FEB\u901F\u51FA\u56FE": "Layout printing is not enabled yet; use quick export instead",
+    "\u5730\u56FE\u8FD0\u884C\u65F6\u5728 {seconds} \u79D2\u5185\u672A\u5C31\u7EEA\uFF0C\u8BF7\u786E\u8BA4 ArcGIS \u9762\u677F\u5DF2\u6253\u5F00\u540E\u91CD\u8BD5": "The map runtime did not become ready within {seconds}s. Make sure the ArcGIS panel is open and try again.",
+    "\u5F53\u524D\u6CA1\u6709\u53EF\u7528\u89C6\u56FE": "No active view is available",
+    "\u51FA\u56FE\u5B8C\u6210\uFF1A{name}{fallback}": "Export finished: {name}{fallback}",
+    "\uFF08\u5DF2\u56DE\u9000\u622A\u56FE\uFF09": " (screenshot fallback)",
+    "\u4E0D\u652F\u6301\u7684\u4EFB\u52A1\u7C7B\u578B\uFF1A{type}": "Unsupported job type: {type}",
+    "\u4EFB\u52A1\u5931\u8D25\uFF1A{error}": "Task failed: {error}",
+    "Portal \u5E95\u56FE\uFF08\u53EA\u8BFB\uFF09": "Portal basemap (read-only)",
+    "\u5220\u9664\u89C6\u56FE\u300C{title}\u300D\uFF1F": 'Delete view "{title}"?',
+    "\u5DF2\u5207\u6362\u5E95\u56FE\uFF1A{title}": "Basemap switched: {title}",
+    "\u5DF2\u5207\u6362\u5E95\u56FE\uFF1A{title}\uFF0C\u89C6\u56FE\u5750\u6807\u7CFB\u5DF2\u8C03\u6574\u4E3A EPSG:{sr}": "Basemap switched: {title}; view spatial reference changed to EPSG:{sr}",
+    "\u5DF2\u663E\u793A\u5E95\u56FE\u6807\u6CE8": "Basemap labels shown",
+    "\u5DF2\u9690\u85CF\u5E95\u56FE\u6807\u6CE8": "Basemap labels hidden",
+    "\u5DF2\u5237\u65B0\u89C6\u56FE": "View refreshed",
+    "\u63A5\u53E3\u9519\u8BEF\uFF1A{error}": "Interface error: {error}",
+    "\u89C6\u56FE\u5217\u8868": "View list",
+    "{title}\n\u53F3\u952E\u53EF\u6253\u5370 / \u91CD\u547D\u540D / \u5220\u9664": "{title}\nRight-click to print, rename or delete",
+    "\u672A\u547D\u540D\u89C6\u56FE": "Unnamed view",
+    "\u53EA\u8BFB Portal Web Map / Web Scene": "Read-only Portal Web Map / Web Scene",
+    "\u53EA\u8BFB": "Read-only",
+    "\u5C40\u90E8": "Local",
+    "\u81F3\u5C11\u4FDD\u7559\u4E00\u4E2A\u89C6\u56FE": "At least one view must be kept",
+    "\u5220\u9664\u89C6\u56FE": "Delete view",
+    "\u5173\u95ED\u89C6\u56FE {title}": "Close view {title}",
+    "\u53EA\u8BFB Portal \u89C6\u56FE\u4E0D\u80FD\u4FEE\u6539\u5E95\u56FE": "Read-only Portal views cannot change basemaps",
+    "\u5E95\u56FE\uFF1A{basemap}": "Basemap: {basemap}",
+    "\u663E\u793A\u6807\u6CE8": "Show labels",
+    "\u5F53\u524D\u4F7F\u7528 Portal \u5E95\u56FE\uFF1A{title}": "Using Portal basemap: {title}",
+    "\u672A\u547D\u540D\u5E95\u56FE": "Unnamed basemap",
+    "ArcGIS \u5730\u56FE": "ArcGIS map",
+    "Vite \u8FD0\u884C\u65F6\u542F\u52A8\u5931\u8D25\uFF1A{error}": "Failed to start Vite runtime: {error}",
+    "\u6B63\u5728\u542F\u52A8\u672C\u5730 Vite \u8FD0\u884C\u65F6\u2026": "Starting local Vite runtime\u2026",
+    "\u6B63\u5728\u51C6\u5907\u89C6\u56FE\u2026": "Preparing view\u2026",
+    "\u91CD\u65B0\u52A0\u8F7D": "Reload",
+    "\u5237\u65B0\u89C6\u56FE": "Refresh view",
+    "ArcGIS \u89C6\u56FE\u754C\u9762\u5F02\u5E38": "ArcGIS view UI error",
+    "\u5730\u56FE\u670D\u52A1\u4ECD\u5728\u8FD0\u884C\uFF0C\u53EF\u4EE5\u91CD\u65B0\u6E32\u67D3\u8FD9\u4E2A\u9762\u677F\u3002": "The map service is still running. You can re-render this panel.",
+    "\u91CD\u65B0\u6E32\u67D3": "Re-render",
+    "\u9000\u51FA\u5DE5\u4F5C\u53F0": "Exit workbench"
+  };
+  var en = EN;
+  var zh = Object.fromEntries(Object.keys(EN).map((key) => [key, key]));
+
   // src/plugin.js
   var NS = "dshArcgisViewer";
-  var zh = {
+  var zh2 = {
     launcher: "ArcGIS",
     title: "ArcGIS \u670D\u52A1\u67E5\u770B\u5668",
     tab: "ArcGIS",
     settingsTitle: "ArcGIS \u670D\u52A1\u67E5\u770B\u5668",
     enter: "\u6253\u5F00 ArcGIS \u4FA7\u680F\u9762\u677F",
-    exit: "\u9000\u51FA\u5DE5\u4F5C\u53F0"
+    exit: "\u9000\u51FA\u5DE5\u4F5C\u53F0",
+    ...zh
   };
-  var en = {
+  var en2 = {
     launcher: "ArcGIS",
     title: "ArcGIS services viewer",
     tab: "ArcGIS",
     settingsTitle: "ArcGIS services viewer",
     enter: "Open ArcGIS side panel",
-    exit: "Exit workbench"
+    exit: "Exit workbench",
+    ...en
   };
+  var translateText = (text) => text;
+  function tr(text, vars) {
+    const raw = String(text ?? "");
+    let out = "";
+    try {
+      out = translateText(raw);
+    } catch {
+      out = raw;
+    }
+    if (typeof out !== "string" || !out) out = raw;
+    if (vars) {
+      for (const [key, value] of Object.entries(vars)) {
+        out = out.split(`{${key}}`).join(value === void 0 || value === null ? "" : String(value));
+      }
+    }
+    return out;
+  }
   var BASEMAP_FALLBACKS = [
     { id: "tianditu-vec-w", title: "\u5929\u5730\u56FE-\u77E2\u91CF\uFF08\u7403\u9762\u58A8\u5361\u6258\uFF09" },
     { id: "tianditu-vec", title: "\u5929\u5730\u56FE-\u77E2\u91CF\uFF08CGCS2000\uFF09" },
@@ -1001,7 +1164,7 @@ ${item.stack}` : ""}`
       data = null;
     }
     if (!res.ok || data?.ok === false) {
-      throw new Error(data?.error || `\u8BF7\u6C42\u5931\u8D25\uFF08HTTP ${res.status}\uFF09`);
+      throw new Error(data?.error || tr("\u8BF7\u6C42\u5931\u8D25\uFF08HTTP {status}\uFF09", { status: res.status }));
     }
     return data;
   }
@@ -1067,7 +1230,7 @@ ${item.stack}` : ""}`
           "div",
           { className: "dsh-arcgis-modal-head" },
           h("span", null, title),
-          h("button", { type: "button", className: "dsh-arcgis-btn", onClick: onClose }, "\u5173\u95ED")
+          h("button", { type: "button", className: "dsh-arcgis-btn", onClick: onClose }, tr("\u5173\u95ED"))
         ),
         h("div", { className: "dsh-arcgis-modal-body" }, children),
         footer ? h("div", { className: "dsh-arcgis-modal-foot" }, footer) : null
@@ -1082,16 +1245,16 @@ ${item.stack}` : ""}`
     const submit = async () => {
       if (busy) return;
       setBusy(true);
-      setStatus("\u6B63\u5728\u751F\u6210\u56FE\u7247\u2026");
+      setStatus(tr("\u6B63\u5728\u751F\u6210\u56FE\u7247\u2026"));
       try {
         const res = await onSubmit({
           format,
           title: title || view?.title || ""
         });
-        setStatus(`\u5DF2\u751F\u6210 ${res.output?.name || "\u8F93\u51FA\u6587\u4EF6"}`);
+        setStatus(tr("\u5DF2\u751F\u6210 {name}", { name: res.output?.name || tr("\u8F93\u51FA\u6587\u4EF6") }));
         if (res.output) downloadOutput(view?.id, res.output, sessionId);
       } catch (err) {
-        setStatus(`\u6253\u5370\u5931\u8D25\uFF1A${err?.message || err}`);
+        setStatus(tr("\u6253\u5370\u5931\u8D25\uFF1A{error}", { error: err?.message || err }));
       } finally {
         setBusy(false);
       }
@@ -1099,13 +1262,13 @@ ${item.stack}` : ""}`
     return h(
       Modal,
       {
-        title: "\u6253\u5370\u51FA\u56FE",
+        title: tr("\u6253\u5370\u51FA\u56FE"),
         onClose,
         footer: [
           h(
             "button",
             { key: "cancel", type: "button", className: "dsh-arcgis-btn", onClick: onClose },
-            "\u5173\u95ED"
+            tr("\u5173\u95ED")
           ),
           h(
             "button",
@@ -1116,40 +1279,40 @@ ${item.stack}` : ""}`
               disabled: busy,
               onClick: submit
             },
-            busy ? "\u6B63\u5728\u51FA\u56FE\u2026" : "\u5FEB\u901F\u51FA\u56FE"
+            busy ? tr("\u6B63\u5728\u51FA\u56FE\u2026") : tr("\u5FEB\u901F\u51FA\u56FE")
           )
         ]
       },
       h(
         "div",
         { className: "dsh-arcgis-field" },
-        h("label", null, "\u6807\u9898"),
+        h("label", null, tr("\u6807\u9898")),
         h("input", {
           value: title,
           onChange: (e) => setTitle(e.target.value),
-          placeholder: "\u9ED8\u8BA4\u4F7F\u7528\u89C6\u56FE\u540D\u79F0"
+          placeholder: tr("\u9ED8\u8BA4\u4F7F\u7528\u89C6\u56FE\u540D\u79F0")
         })
       ),
       h(
         "div",
         { className: "dsh-arcgis-field" },
-        h("label", null, "\u8F93\u51FA\u683C\u5F0F"),
+        h("label", null, tr("\u8F93\u51FA\u683C\u5F0F")),
         h(
           "select",
           { value: format, onChange: (e) => setFormat(e.target.value) },
-          h("option", { key: "png", value: "png" }, "PNG \u56FE\u7247"),
-          h("option", { key: "jpg", value: "jpg" }, "JPG \u56FE\u7247"),
-          h("option", { key: "pdf", value: "pdf" }, "PDF \u6587\u6863\uFF08\u56FE\u7247\u578B\uFF09")
+          h("option", { key: "png", value: "png" }, tr("PNG \u56FE\u7247")),
+          h("option", { key: "jpg", value: "jpg" }, tr("JPG \u56FE\u7247")),
+          h("option", { key: "pdf", value: "pdf" }, tr("PDF \u6587\u6863\uFF08\u56FE\u7247\u578B\uFF09"))
         )
       ),
       h(
         "div",
         { className: "dsh-arcgis-muted" },
-        "\u5FEB\u901F\u51FA\u56FE\u76F4\u63A5\u622A\u53D6\u5F53\u524D\u89C6\u56FE\u753B\u9762\uFF0C\u652F\u6301 PNG\u3001JPG \u548C\u56FE\u7247\u578B PDF\u3002"
+        tr("\u5FEB\u901F\u51FA\u56FE\u76F4\u63A5\u622A\u53D6\u5F53\u524D\u89C6\u56FE\u753B\u9762\uFF0C\u652F\u6301 PNG\u3001JPG \u548C\u56FE\u7247\u578B PDF\u3002")
       ),
       status ? h(
         "div",
-        { className: "dsh-arcgis-muted", "data-error": String(/失败/.test(status)) },
+        { className: "dsh-arcgis-muted", "data-error": String(/失败|fail/i.test(status)) },
         status
       ) : null
     );
@@ -1191,17 +1354,17 @@ ${item.stack}` : ""}`
           tiandituToken: ""
         });
       } catch (err) {
-        setStatus(`\u8BFB\u53D6\u8BBE\u7F6E\u5931\u8D25\uFF1A${err?.message || err}`);
+        setStatus(tr("\u8BFB\u53D6\u8BBE\u7F6E\u5931\u8D25\uFF1A{error}", { error: err?.message || err }));
       }
     }, []);
     React.useEffect(() => {
       reload();
     }, [reload]);
     const act = async (fn, successText) => {
-      setStatus("\u8BF7\u7A0D\u5019\u2026");
+      setStatus(tr("\u8BF7\u7A0D\u5019\u2026"));
       try {
         await fn();
-        setStatus(successText);
+        setStatus(tr(successText));
         await reload();
         onChanged?.();
         try {
@@ -1209,7 +1372,7 @@ ${item.stack}` : ""}`
         } catch {
         }
       } catch (err) {
-        setStatus(`\u64CD\u4F5C\u5931\u8D25\uFF1A${err?.message || err}`);
+        setStatus(tr("\u64CD\u4F5C\u5931\u8D25\uFF1A{error}", { error: err?.message || err }));
       }
     };
     const openAddPortal = () => {
@@ -1246,7 +1409,7 @@ ${item.stack}` : ""}`
       password: portalForm.password
     });
     const portalAct = async (fn, successText, after) => {
-      setStatus("\u8BF7\u7A0D\u5019\u2026");
+      setStatus(tr("\u8BF7\u7A0D\u5019\u2026"));
       try {
         await fn();
         await reload();
@@ -1256,9 +1419,9 @@ ${item.stack}` : ""}`
         } catch {
         }
         after?.();
-        setStatus(successText);
+        setStatus(tr(successText));
       } catch (err) {
-        setStatus(`\u64CD\u4F5C\u5931\u8D25\uFF1A${err?.message || err}`);
+        setStatus(tr("\u64CD\u4F5C\u5931\u8D25\uFF1A{error}", { error: err?.message || err }));
       }
     };
     const submitPortalSignIn = () => portalAct(
@@ -1282,20 +1445,20 @@ ${item.stack}` : ""}`
     );
     const refreshPortalHealth = async () => {
       setPortalMenuId("");
-      setStatus("\u6B63\u5728\u5237\u65B0\u95E8\u6237\u72B6\u6001\u2026");
+      setStatus(tr("\u6B63\u5728\u5237\u65B0\u95E8\u6237\u72B6\u6001\u2026"));
       try {
         const res = await api("/portal/check", { method: "POST", body: JSON.stringify({}) });
         setHealthById(res.health || {});
-        setStatus("\u95E8\u6237\u72B6\u6001\u5DF2\u5237\u65B0");
+        setStatus(tr("\u95E8\u6237\u72B6\u6001\u5DF2\u5237\u65B0"));
       } catch (err) {
-        setStatus(`\u64CD\u4F5C\u5931\u8D25\uFF1A${err?.message || err}`);
+        setStatus(tr("\u64CD\u4F5C\u5931\u8D25\uFF1A{error}", { error: err?.message || err }));
       }
     };
     const signInExistingPortal = (portal) => {
       setPortalMenuId("");
       if (!portal.hasPassword) {
         openEditPortal(portal);
-        setStatus("\u8FD9\u4E2A\u95E8\u6237\u8FD8\u6CA1\u6709\u4FDD\u5B58\u5BC6\u7801\uFF0C\u8BF7\u8865\u5145\u5BC6\u7801\u540E\u767B\u5F55");
+        setStatus(tr("\u8FD9\u4E2A\u95E8\u6237\u8FD8\u6CA1\u6709\u4FDD\u5B58\u5BC6\u7801\uFF0C\u8BF7\u8865\u5145\u5BC6\u7801\u540E\u767B\u5F55"));
         return;
       }
       portalAct(
@@ -1320,7 +1483,7 @@ ${item.stack}` : ""}`
           method: "POST",
           body: JSON.stringify({ portalId: portal.id })
         }),
-        `\u5DF2\u5207\u6362\u5230\u95E8\u6237\uFF1A${portal.name || portal.url}`
+        tr("\u5DF2\u5207\u6362\u5230\u95E8\u6237\uFF1A{name}", { name: portal.name || portal.url })
       );
     };
     const signOutExistingPortal = (portal) => {
@@ -1335,7 +1498,7 @@ ${item.stack}` : ""}`
     };
     const removeExistingPortal = (portal) => {
       setPortalMenuId("");
-      if (typeof window.confirm === "function" && !window.confirm(`\u5220\u9664\u95E8\u6237\u300C${portal.name || portal.url}\u300D\uFF1F`)) {
+      if (typeof window.confirm === "function" && !window.confirm(tr("\u5220\u9664\u95E8\u6237\u300C{name}\u300D\uFF1F", { name: portal.name || portal.url }))) {
         return;
       }
       portalAct(
@@ -1373,7 +1536,7 @@ ${item.stack}` : ""}`
       null,
       status ? h(
         "div",
-        { className: "dsh-arcgis-settings-status", "data-error": String(/失败/.test(status)) },
+        { className: "dsh-arcgis-settings-status", "data-error": String(/失败|fail/i.test(status)) },
         status
       ) : null,
       h(
@@ -1382,17 +1545,17 @@ ${item.stack}` : ""}`
         h(
           "div",
           { className: "dsh-arcgis-card-head" },
-          h("div", { className: "dsh-arcgis-card-title" }, "\u63D2\u4EF6\u7248\u672C"),
+          h("div", { className: "dsh-arcgis-card-title" }, tr("\u63D2\u4EF6\u7248\u672C")),
           h(
             "span",
             { className: "dsh-arcgis-muted" },
-            pluginVersion ? `v${pluginVersion}` : "\u672A\u77E5"
+            pluginVersion ? `v${pluginVersion}` : tr("\u672A\u77E5")
           )
         ),
         h(
           "div",
           { className: "dsh-arcgis-muted" },
-          "\u5F53\u524D\u5B89\u88C5\u7684 ArcGIS \u670D\u52A1\u67E5\u770B\u5668\u7248\u672C\uFF1B\u5347\u7EA7\u5E76\u91CD\u542F\u540E\u4F1A\u5728\u8FD9\u91CC\u663E\u793A\u65B0\u7248\u672C\u3002"
+          tr("\u5F53\u524D\u5B89\u88C5\u7684 ArcGIS \u670D\u52A1\u67E5\u770B\u5668\u7248\u672C\uFF1B\u5347\u7EA7\u5E76\u91CD\u542F\u540E\u4F1A\u5728\u8FD9\u91CC\u663E\u793A\u65B0\u7248\u672C\u3002")
         )
       ),
       h(
@@ -1401,17 +1564,21 @@ ${item.stack}` : ""}`
         h(
           "div",
           { className: "dsh-arcgis-card-head" },
-          h("div", { className: "dsh-arcgis-card-title" }, "\u95E8\u6237"),
+          h("div", { className: "dsh-arcgis-card-title" }, tr("\u95E8\u6237")),
           h(
             "span",
             { className: "dsh-arcgis-muted" },
-            portals.length ? `${portals.length} \u4E2A\u95E8\u6237 \xB7 \u5F53\u524D\uFF1A${portals.find((portal) => portal.id === config?.activePortal)?.name || portals.find((portal) => portal.id === config?.activePortal)?.url || "\u672A\u9009\u62E9"} \xB7 ${portals.find((portal) => portal.id === config?.activePortal)?.signedIn ? "\u5DF2\u767B\u5F55" : "\u672A\u767B\u5F55"}` : "\u672A\u914D\u7F6E"
+            portals.length ? tr("{count} \u4E2A\u95E8\u6237 \xB7 \u5F53\u524D\uFF1A{name} \xB7 {state}", {
+              count: portals.length,
+              name: portals.find((portal) => portal.id === config?.activePortal)?.name || portals.find((portal) => portal.id === config?.activePortal)?.url || tr("\u672A\u9009\u62E9"),
+              state: portals.find((portal) => portal.id === config?.activePortal)?.signedIn ? tr("\u5DF2\u767B\u5F55") : tr("\u672A\u767B\u5F55")
+            }) : tr("\u672A\u914D\u7F6E")
           )
         ),
         h(
           "div",
           { className: "dsh-arcgis-muted" },
-          "\u767B\u5F55 ArcGIS Enterprise Portal \u540E\u4F7F\u7528\u5730\u56FE\u548C\u4E09\u7EF4\u670D\u52A1\u6570\u636E\u6E90\uFF1BPortal \u8D26\u53F7\u548C\u56FE\u5C42\u7684\u670D\u52A1\u51ED\u636E\u4EC5\u4FDD\u5B58\u5728\u672C\u5730\u3002"
+          tr("\u767B\u5F55 ArcGIS Enterprise Portal \u540E\u4F7F\u7528\u5730\u56FE\u548C\u4E09\u7EF4\u670D\u52A1\u6570\u636E\u6E90\uFF1BPortal \u8D26\u53F7\u548C\u56FE\u5C42\u7684\u670D\u52A1\u51ED\u636E\u4EC5\u4FDD\u5B58\u5728\u672C\u5730\u3002")
         ),
         h(
           "div",
@@ -1424,7 +1591,7 @@ ${item.stack}` : ""}`
               style: { flex: "none" },
               onClick: openAddPortal
             },
-            "\u6DFB\u52A0\u95E8\u6237"
+            tr("\u6DFB\u52A0\u95E8\u6237")
           ),
           h(
             "button",
@@ -1434,12 +1601,14 @@ ${item.stack}` : ""}`
               style: { flex: "none" },
               onClick: refreshPortalHealth
             },
-            "\u5237\u65B0"
+            tr("\u5237\u65B0")
           )
         ),
         portals.length ? portals.map((portal) => {
           const health = healthById[portal.id];
-          const healthText = health ? { online: "\u5728\u7EBF", offline: "\u79BB\u7EBF", "auth-required": "\u9700\u767B\u5F55", error: "\u5F02\u5E38" }[health.status] || health.status : "";
+          const healthText = health ? tr(
+            { online: "\u5728\u7EBF", offline: "\u79BB\u7EBF", "auth-required": "\u9700\u767B\u5F55", error: "\u5F02\u5E38" }[health.status] || health.status
+          ) : "";
           return h(
             "div",
             {
@@ -1453,13 +1622,13 @@ ${item.stack}` : ""}`
               h(
                 "span",
                 { className: "dsh-arcgis-layer-title", title: portal.url || portal.name || "" },
-                portal.url || portal.name || "\u672A\u547D\u540D\u95E8\u6237"
+                portal.url || portal.name || tr("\u672A\u547D\u540D\u95E8\u6237")
               ),
-              portal.id === config?.activePortal ? h("span", { className: "dsh-arcgis-badge dsh-arcgis-badge-active" }, "\u5F53\u524D\u95E8\u6237") : null,
+              portal.id === config?.activePortal ? h("span", { className: "dsh-arcgis-badge dsh-arcgis-badge-active" }, tr("\u5F53\u524D\u95E8\u6237")) : null,
               h(
                 "span",
                 { className: "dsh-arcgis-badge" },
-                portal.signedIn ? "\u5DF2\u767B\u5F55" : "\u672A\u767B\u5F55"
+                portal.signedIn ? tr("\u5DF2\u767B\u5F55") : tr("\u672A\u767B\u5F55")
               ),
               healthText ? h(
                 "span",
@@ -1475,7 +1644,9 @@ ${item.stack}` : ""}`
               "div",
               { className: "dsh-arcgis-muted" },
               [
-                `\u767B\u5F55\u8EAB\u4EFD\uFF1A${portal.fullName || portal.username || "\u672A\u586B\u5199\u7528\u6237\u540D"}`,
+                tr("\u767B\u5F55\u8EAB\u4EFD\uFF1A{identity}", {
+                  identity: portal.fullName || portal.username || tr("\u672A\u586B\u5199\u7528\u6237\u540D")
+                }),
                 portal.name && portal.name !== portal.url ? portal.name : ""
               ].filter(Boolean).join(" \xB7 ")
             ),
@@ -1487,8 +1658,8 @@ ${item.stack}` : ""}`
                 {
                   type: "button",
                   className: "dsh-arcgis-btn dsh-arcgis-btn-ghost",
-                  title: "\u95E8\u6237\u64CD\u4F5C",
-                  "aria-label": `${portal.name || portal.url} \u64CD\u4F5C`,
+                  title: tr("\u95E8\u6237\u64CD\u4F5C"),
+                  "aria-label": tr("{name} \u64CD\u4F5C", { name: portal.name || portal.url }),
                   "aria-haspopup": "menu",
                   onClick: () => setPortalMenuId((current) => current === portal.id ? "" : portal.id)
                 },
@@ -1504,7 +1675,7 @@ ${item.stack}` : ""}`
                     className: "dsh-arcgis-menu-item",
                     onClick: () => openEditPortal(portal)
                   },
-                  "\u7F16\u8F91"
+                  tr("\u7F16\u8F91")
                 ),
                 h(
                   "button",
@@ -1514,7 +1685,7 @@ ${item.stack}` : ""}`
                     disabled: portal.id === config?.activePortal,
                     onClick: () => activateExistingPortal(portal)
                   },
-                  "\u8BBE\u4E3A\u5F53\u524D\u95E8\u6237"
+                  tr("\u8BBE\u4E3A\u5F53\u524D\u95E8\u6237")
                 ),
                 h(
                   "button",
@@ -1523,7 +1694,7 @@ ${item.stack}` : ""}`
                     className: "dsh-arcgis-menu-item",
                     onClick: () => portal.signedIn ? signOutExistingPortal(portal) : signInExistingPortal(portal)
                   },
-                  portal.signedIn ? "\u9000\u51FA\u767B\u5F55" : "\u767B\u5F55"
+                  portal.signedIn ? tr("\u9000\u51FA\u767B\u5F55") : tr("\u767B\u5F55")
                 ),
                 h(
                   "button",
@@ -1532,7 +1703,7 @@ ${item.stack}` : ""}`
                     className: "dsh-arcgis-menu-item dsh-arcgis-menu-item-danger",
                     onClick: () => removeExistingPortal(portal)
                   },
-                  "\u5220\u9664"
+                  tr("\u5220\u9664")
                 )
               ) : null
             )
@@ -1540,7 +1711,7 @@ ${item.stack}` : ""}`
         }) : h(
           "div",
           { className: "dsh-arcgis-empty" },
-          "\u8FD8\u6CA1\u6709\u4FDD\u5B58\u95E8\u6237\uFF1B\u70B9\u300C\u6DFB\u52A0\u95E8\u6237\u300D\u586B\u5199\u5730\u5740\u548C\u8D26\u53F7\u540E\u767B\u5F55\u3002"
+          tr("\u8FD8\u6CA1\u6709\u4FDD\u5B58\u95E8\u6237\uFF1B\u70B9\u300C\u6DFB\u52A0\u95E8\u6237\u300D\u586B\u5199\u5730\u5740\u548C\u8D26\u53F7\u540E\u767B\u5F55\u3002")
         ),
         portalFormOpen ? h(
           "div",
@@ -1548,7 +1719,7 @@ ${item.stack}` : ""}`
           h(
             "div",
             { className: "dsh-arcgis-card-title" },
-            editingPortalId ? "\u7F16\u8F91\u95E8\u6237" : "\u6DFB\u52A0\u95E8\u6237"
+            editingPortalId ? tr("\u7F16\u8F91\u95E8\u6237") : tr("\u6DFB\u52A0\u95E8\u6237")
           ),
           h(
             "div",
@@ -1556,17 +1727,17 @@ ${item.stack}` : ""}`
             h(
               "div",
               { className: "dsh-arcgis-field" },
-              h("label", null, "\u540D\u79F0\uFF08\u53EF\u9009\uFF09"),
+              h("label", null, tr("\u540D\u79F0\uFF08\u53EF\u9009\uFF09")),
               h("input", {
                 value: portalForm.name,
-                placeholder: "\u4F8B\u5982 GeoScene Enterprise",
+                placeholder: tr("\u4F8B\u5982 GeoScene Enterprise"),
                 onChange: (e) => setPortalForm({ ...portalForm, name: e.target.value })
               })
             ),
             h(
               "div",
               { className: "dsh-arcgis-field" },
-              h("label", null, "\u95E8\u6237\u5730\u5740"),
+              h("label", null, tr("\u95E8\u6237\u5730\u5740")),
               h("input", {
                 value: portalForm.url,
                 placeholder: "https://host/portal",
@@ -1580,7 +1751,7 @@ ${item.stack}` : ""}`
             h(
               "div",
               { className: "dsh-arcgis-field" },
-              h("label", null, "\u7528\u6237\u540D"),
+              h("label", null, tr("\u7528\u6237\u540D")),
               h("input", {
                 value: portalForm.username,
                 placeholder: "portaladmin",
@@ -1590,11 +1761,11 @@ ${item.stack}` : ""}`
             h(
               "div",
               { className: "dsh-arcgis-field" },
-              h("label", null, "\u5BC6\u7801"),
+              h("label", null, tr("\u5BC6\u7801")),
               h("input", {
                 type: "password",
                 value: portalForm.password,
-                placeholder: editingPortalId && portalForm.hasPassword ? "\u5DF2\u4FDD\u5B58\uFF0C\u7559\u7A7A\u8868\u793A\u4E0D\u4FEE\u6539" : "\u767B\u5F55\u5BC6\u7801",
+                placeholder: editingPortalId && portalForm.hasPassword ? tr("\u5DF2\u4FDD\u5B58\uFF0C\u7559\u7A7A\u8868\u793A\u4E0D\u4FEE\u6539") : tr("\u767B\u5F55\u5BC6\u7801"),
                 onChange: (e) => setPortalForm({ ...portalForm, password: e.target.value })
               })
             )
@@ -1610,7 +1781,7 @@ ${item.stack}` : ""}`
                 style: { flex: "none" },
                 onClick: submitPortalSignIn
               },
-              "\u767B\u5F55\u5E76\u4FDD\u5B58"
+              tr("\u767B\u5F55\u5E76\u4FDD\u5B58")
             ),
             h(
               "button",
@@ -1620,7 +1791,7 @@ ${item.stack}` : ""}`
                 style: { flex: "none" },
                 onClick: submitPortalSave
               },
-              "\u4FDD\u5B58"
+              tr("\u4FDD\u5B58")
             ),
             h(
               "button",
@@ -1630,7 +1801,7 @@ ${item.stack}` : ""}`
                 style: { flex: "none" },
                 onClick: closePortalForm
               },
-              "\u53D6\u6D88"
+              tr("\u53D6\u6D88")
             )
           )
         ) : null
@@ -1638,14 +1809,14 @@ ${item.stack}` : ""}`
       h(
         "div",
         { className: "dsh-arcgis-card" },
-        h("div", { className: "dsh-arcgis-card-title" }, "\u65B0\u89C6\u56FE\u9ED8\u8BA4\u5E95\u56FE"),
+        h("div", { className: "dsh-arcgis-card-title" }, tr("\u65B0\u89C6\u56FE\u9ED8\u8BA4\u5E95\u56FE")),
         h(
           "div",
           { className: "dsh-arcgis-row" },
           h(
             "div",
             { className: "dsh-arcgis-field" },
-            h("label", null, "\u9ED8\u8BA4\u5E95\u56FE"),
+            h("label", null, tr("\u9ED8\u8BA4\u5E95\u56FE")),
             h(
               "select",
               {
@@ -1653,23 +1824,23 @@ ${item.stack}` : ""}`
                 onChange: (e) => setViewerForm({ ...viewerForm, defaultBasemap: e.target.value })
               },
               basemaps.map(
-                (item) => h("option", { key: item.id, value: item.id }, item.title || item.id)
+                (item) => h("option", { key: item.id, value: item.id }, tr(item.title || item.id))
               )
             )
           ),
           h(
             "div",
             { className: "dsh-arcgis-field" },
-            h("label", null, "\u5929\u5730\u56FE\u6D4F\u89C8\u5668\u7AEF Token\uFF08\u7559\u7A7A\u4FDD\u6301\u5F53\u524D\uFF09"),
+            h("label", null, tr("\u5929\u5730\u56FE\u6D4F\u89C8\u5668\u7AEF Token\uFF08\u7559\u7A7A\u4FDD\u6301\u5F53\u524D\uFF09")),
             h("input", {
               value: viewerForm.tiandituToken,
-              placeholder: config?.viewer?.hasTiandituToken ? "\u5DF2\u914D\u7F6E\u81EA\u5B9A\u4E49 Token\uFF0C\u8F93\u5165\u65B0\u503C\u53EF\u66FF\u6362" : "\u5F53\u524D\u4F7F\u7528\u5185\u7F6E\u9ED8\u8BA4 Token\uFF0C\u53EF\u9009\u586B\u81EA\u5B9A\u4E49 Token",
+              placeholder: config?.viewer?.hasTiandituToken ? tr("\u5DF2\u914D\u7F6E\u81EA\u5B9A\u4E49 Token\uFF0C\u8F93\u5165\u65B0\u503C\u53EF\u66FF\u6362") : tr("\u5F53\u524D\u4F7F\u7528\u5185\u7F6E\u9ED8\u8BA4 Token\uFF0C\u53EF\u9009\u586B\u81EA\u5B9A\u4E49 Token"),
               onChange: (e) => setViewerForm({ ...viewerForm, tiandituToken: e.target.value })
             }),
             h(
               "div",
               { className: "dsh-arcgis-muted" },
-              config?.viewer?.hasTiandituToken ? "\u5DF2\u4F7F\u7528\u81EA\u5B9A\u4E49 Token" : "\u4F7F\u7528\u5185\u7F6E\u9ED8\u8BA4 Token"
+              config?.viewer?.hasTiandituToken ? tr("\u5DF2\u4F7F\u7528\u81EA\u5B9A\u4E49 Token") : tr("\u4F7F\u7528\u5185\u7F6E\u9ED8\u8BA4 Token")
             )
           )
         ),
@@ -1681,7 +1852,7 @@ ${item.stack}` : ""}`
             checked: viewerForm.defaultLabels,
             onChange: (e) => setViewerForm({ ...viewerForm, defaultLabels: e.target.checked })
           }),
-          h("span", null, "\u9ED8\u8BA4\u663E\u793A\u5929\u5730\u56FE\u6807\u6CE8")
+          h("span", null, tr("\u9ED8\u8BA4\u663E\u793A\u5929\u5730\u56FE\u6807\u6CE8"))
         ),
         h(
           "div",
@@ -1694,7 +1865,7 @@ ${item.stack}` : ""}`
               style: { flex: "none" },
               onClick: clearTiandituToken
             },
-            "\u6062\u590D\u5185\u7F6E\u9ED8\u8BA4 Token"
+            tr("\u6062\u590D\u5185\u7F6E\u9ED8\u8BA4 Token")
           ) : null,
           h(
             "button",
@@ -1704,7 +1875,7 @@ ${item.stack}` : ""}`
               style: { flex: "none" },
               onClick: saveViewer
             },
-            "\u4FDD\u5B58\u5E95\u56FE\u8BBE\u7F6E"
+            tr("\u4FDD\u5B58\u5E95\u56FE\u8BBE\u7F6E")
           )
         )
       )
@@ -1721,7 +1892,7 @@ ${item.stack}` : ""}`
         h(
           "div",
           { className: "dsh-arcgis-muted" },
-          "\u914D\u7F6E ArcGIS Portal \u4E0E\u65B0\u89C6\u56FE\u9ED8\u8BA4\u5E95\u56FE\u3002\u4FDD\u5B58\u540E\u5DF2\u6253\u5F00\u7684\u5730\u56FE\u89C6\u56FE\u4F1A\u81EA\u52A8\u5237\u65B0 Portal \u8BA4\u8BC1\u3002"
+          tr("\u914D\u7F6E ArcGIS Portal \u4E0E\u65B0\u89C6\u56FE\u9ED8\u8BA4\u5E95\u56FE\u3002\u4FDD\u5B58\u540E\u5DF2\u6253\u5F00\u7684\u5730\u56FE\u89C6\u56FE\u4F1A\u81EA\u52A8\u5237\u65B0 Portal \u8BA4\u8BC1\u3002")
         ),
         h(SettingsPanel, null)
       )
@@ -1749,13 +1920,13 @@ ${item.stack}` : ""}`
     return h(
       Modal,
       {
-        title: "\u91CD\u547D\u540D\u89C6\u56FE",
+        title: tr("\u91CD\u547D\u540D\u89C6\u56FE"),
         onClose,
         footer: [
           h(
             "button",
             { key: "cancel", type: "button", className: "dsh-arcgis-btn", onClick: onClose },
-            "\u53D6\u6D88"
+            tr("\u53D6\u6D88")
           ),
           h(
             "button",
@@ -1766,18 +1937,18 @@ ${item.stack}` : ""}`
               disabled: busy || !value.trim(),
               onClick: submit
             },
-            busy ? "\u4FDD\u5B58\u4E2D\u2026" : "\u4FDD\u5B58"
+            busy ? tr("\u4FDD\u5B58\u4E2D\u2026") : tr("\u4FDD\u5B58")
           )
         ]
       },
       h(
         "div",
         { className: "dsh-arcgis-field" },
-        h("label", null, "\u89C6\u56FE\u540D\u79F0"),
+        h("label", null, tr("\u89C6\u56FE\u540D\u79F0")),
         h("input", {
           ref: inputRef,
           value,
-          placeholder: "\u8F93\u5165\u89C6\u56FE\u540D\u79F0",
+          placeholder: tr("\u8F93\u5165\u89C6\u56FE\u540D\u79F0"),
           onChange: (e) => setValue(e.target.value),
           onKeyDown: (e) => {
             if (e.key === "Enter") submit();
@@ -1880,18 +2051,18 @@ ${item.stack}` : ""}`
       return new Promise((resolve, reject) => {
         const win = iframeRef.current?.contentWindow;
         if (!win) {
-          reject(new Error("\u5730\u56FE\u8FD0\u884C\u65F6\u5C1A\u672A\u5C31\u7EEA"));
+          reject(new Error(tr("\u5730\u56FE\u8FD0\u884C\u65F6\u5C1A\u672A\u5C31\u7EEA")));
           return;
         }
         const targetOrigin = runtimeOriginRef.current;
         if (!targetOrigin) {
-          reject(new Error("\u5730\u56FE\u8FD0\u884C\u65F6\u5730\u5740\u65E0\u6548"));
+          reject(new Error(tr("\u5730\u56FE\u8FD0\u884C\u65F6\u5730\u5740\u65E0\u6548")));
           return;
         }
         const id = `cmd-${commandSeq += 1}`;
         const timer = setTimeout(() => {
           pendingCmdsRef.current.delete(id);
-          reject(new Error(`\u8FD0\u884C\u65F6\u547D\u4EE4\u8D85\u65F6\uFF1A${cmd}`));
+          reject(new Error(tr("\u8FD0\u884C\u65F6\u547D\u4EE4\u8D85\u65F6\uFF1A{cmd}", { cmd })));
         }, timeoutMs);
         pendingCmdsRef.current.set(id, { resolve, reject, timer });
         win.postMessage(
@@ -1982,7 +2153,7 @@ ${item.stack}` : ""}`
       setRuntimeError("");
       for (const [, pending] of pendingCmdsRef.current) {
         clearTimeout(pending.timer);
-        pending.reject(new Error("\u89C6\u56FE\u5DF2\u5207\u6362"));
+        pending.reject(new Error(tr("\u89C6\u56FE\u5DF2\u5207\u6362")));
       }
       pendingCmdsRef.current.clear();
     }, [activeViewId, activeSpatialReference]);
@@ -2026,7 +2197,7 @@ ${item.stack}` : ""}`
             if (revisionLogsRef.current.length > 30) revisionLogsRef.current.shift();
           }
         } else if (msg.type === "error") {
-          const message = msg.message || "ArcGIS \u8FD0\u884C\u65F6\u9519\u8BEF";
+          const message = msg.message || tr("ArcGIS \u8FD0\u884C\u65F6\u9519\u8BEF");
           if (msg.source === "vite") {
             pendingHmrErrorRef.current = {
               message,
@@ -2061,7 +2232,7 @@ ${item.stack}` : ""}`
           pendingCmdsRef.current.delete(msg.id);
           clearTimeout(pending.timer);
           if (msg.ok) pending.resolve(msg.data);
-          else pending.reject(new Error(msg.error || `${msg.id} \u6267\u884C\u5931\u8D25`));
+          else pending.reject(new Error(msg.error || tr("{id} \u6267\u884C\u5931\u8D25", { id: msg.id })));
         } else if (msg.type === "interact") {
           setBasemapOpen(false);
           setTabMenu(null);
@@ -2111,7 +2282,7 @@ ${item.stack}` : ""}`
     const runPrint = React.useCallback(
       async (viewId, args = {}) => {
         if (String(args.mode || "quick").toLowerCase() === "layout") {
-          throw new Error("\u6392\u7248\u51FA\u56FE\u6682\u672A\u542F\u7528\uFF0C\u8BF7\u4F7F\u7528\u5FEB\u901F\u51FA\u56FE");
+          throw new Error(tr("\u6392\u7248\u51FA\u56FE\u6682\u672A\u542F\u7528\uFF0C\u8BF7\u4F7F\u7528\u5FEB\u901F\u51FA\u56FE"));
         }
         const format = String(args.format || "png").toLowerCase();
         return runQuickPrint(viewId, { ...args, format }, false);
@@ -2197,7 +2368,7 @@ ${item.stack}` : ""}`
           }
         } catch (err) {
           const message = err?.message || String(err);
-          const stale = syncedKeyRef.current !== key || /视图已切换|视图已选择|视图已删除/.test(message);
+          const stale = syncedKeyRef.current !== key || /视图已切换|视图已选择|视图已删除|View switched|View selected|View deleted/.test(message);
           if (!stale) {
             syncedKeyRef.current = "";
             addRuntimeErrors([{ stage: "runtime", message, stack: err?.stack || "" }]);
@@ -2255,7 +2426,9 @@ ${item.stack}` : ""}`
         await new Promise((resolve) => setTimeout(resolve, 120));
       }
       throw new Error(
-        `\u5730\u56FE\u8FD0\u884C\u65F6\u5728 ${Math.round(timeoutMs / 1e3)} \u79D2\u5185\u672A\u5C31\u7EEA\uFF0C\u8BF7\u786E\u8BA4 ArcGIS \u9762\u677F\u5DF2\u6253\u5F00\u540E\u91CD\u8BD5`
+        tr("\u5730\u56FE\u8FD0\u884C\u65F6\u5728 {seconds} \u79D2\u5185\u672A\u5C31\u7EEA\uFF0C\u8BF7\u786E\u8BA4 ArcGIS \u9762\u677F\u5DF2\u6253\u5F00\u540E\u91CD\u8BD5", {
+          seconds: Math.round(timeoutMs / 1e3)
+        })
       );
     }, []);
     processJobRef.current = async (job) => {
@@ -2263,7 +2436,7 @@ ${item.stack}` : ""}`
         const current = stateRef.current;
         const args = job.args || {};
         const targetViewId = args.viewId || current?.activeViewId;
-        if (!targetViewId) throw new Error("\u5F53\u524D\u6CA1\u6709\u53EF\u7528\u89C6\u56FE");
+        if (!targetViewId) throw new Error(tr("\u5F53\u524D\u6CA1\u6709\u53EF\u7528\u89C6\u56FE"));
         if (current?.activeViewId !== targetViewId) {
           await call(`/views/${encodeURIComponent(targetViewId)}/activate`, { method: "POST" });
           refresh();
@@ -2281,12 +2454,15 @@ ${item.stack}` : ""}`
             body: JSON.stringify({ ok: true, result: res })
           });
           setLastMessage(
-            `\u51FA\u56FE\u5B8C\u6210\uFF1A${res.output?.name || ""}${res.fallback ? "\uFF08\u5DF2\u56DE\u9000\u622A\u56FE\uFF09" : ""}`
+            tr("\u51FA\u56FE\u5B8C\u6210\uFF1A{name}{fallback}", {
+              name: res.output?.name || "",
+              fallback: res.fallback ? tr("\uFF08\u5DF2\u56DE\u9000\u622A\u56FE\uFF09") : ""
+            })
           );
           refresh();
           return;
         }
-        throw new Error(`\u4E0D\u652F\u6301\u7684\u4EFB\u52A1\u7C7B\u578B\uFF1A${job.type}`);
+        throw new Error(tr("\u4E0D\u652F\u6301\u7684\u4EFB\u52A1\u7C7B\u578B\uFF1A{type}", { type: job.type }));
       } catch (err) {
         try {
           await call(`/jobs/${encodeURIComponent(job.id)}/result`, {
@@ -2295,7 +2471,7 @@ ${item.stack}` : ""}`
           });
         } catch {
         }
-        setLastMessage(`\u4EFB\u52A1\u5931\u8D25\uFF1A${err?.message || err}`);
+        setLastMessage(tr("\u4EFB\u52A1\u5931\u8D25\uFF1A{error}", { error: err?.message || err }));
       } finally {
         processingJobsRef.current.delete(job.id);
       }
@@ -2326,11 +2502,11 @@ ${item.stack}` : ""}`
       };
     }, [call]);
     const activeBasemapInfo = React.useMemo(() => {
-      if (!activeView) return "\u65E0\u5E95\u56FE";
-      if (activeView.readonly) return "Portal \u5E95\u56FE\uFF08\u53EA\u8BFB\uFF09";
+      if (!activeView) return tr("\u65E0\u5E95\u56FE");
+      if (activeView.readonly) return tr("Portal \u5E95\u56FE\uFF08\u53EA\u8BFB\uFF09");
       const def = activeView.basemap;
-      if (!def || def.id === "none") return "\u65E0\u5E95\u56FE";
-      return def.title || def.id || "\u5E95\u56FE";
+      if (!def || def.id === "none") return tr("\u65E0\u5E95\u56FE");
+      return tr(def.title || def.id || "\u5E95\u56FE");
     }, [activeView]);
     const activeBasemapDef = activeView?.basemap || null;
     const basemapLabels = activeBasemapDef?.labels !== false;
@@ -2352,7 +2528,7 @@ ${item.stack}` : ""}`
       if (views.length <= 1) return;
       const target = views.find((item) => item.id === viewId);
       try {
-        if (typeof window.confirm === "function" && !window.confirm(`\u5220\u9664\u89C6\u56FE\u300C${target?.title || viewId}\u300D\uFF1F`)) {
+        if (typeof window.confirm === "function" && !window.confirm(tr("\u5220\u9664\u89C6\u56FE\u300C{title}\u300D\uFF1F", { title: target?.title || viewId }))) {
           return;
         }
         await call(`/views/${encodeURIComponent(viewId)}`, { method: "DELETE" });
@@ -2386,7 +2562,10 @@ ${item.stack}` : ""}`
         pendingBasemapForceRef.current = true;
         refresh();
         setLastMessage(
-          res?.rebuilt ? `\u5DF2\u5207\u6362\u5E95\u56FE\uFF1A${option.title || option.id}\uFF0C\u89C6\u56FE\u5750\u6807\u7CFB\u5DF2\u8C03\u6574\u4E3A EPSG:${res.spatialReference}` : `\u5DF2\u5207\u6362\u5E95\u56FE\uFF1A${option.title || option.id}`
+          res?.rebuilt ? tr("\u5DF2\u5207\u6362\u5E95\u56FE\uFF1A{title}\uFF0C\u89C6\u56FE\u5750\u6807\u7CFB\u5DF2\u8C03\u6574\u4E3A EPSG:{sr}", {
+            title: tr(option.title || option.id),
+            sr: res.spatialReference
+          }) : tr("\u5DF2\u5207\u6362\u5E95\u56FE\uFF1A{title}", { title: tr(option.title || option.id) })
         );
       } catch (err) {
         setError(err?.message || String(err));
@@ -2401,7 +2580,7 @@ ${item.stack}` : ""}`
         });
         pendingBasemapForceRef.current = true;
         refresh();
-        setLastMessage(visible ? "\u5DF2\u663E\u793A\u5E95\u56FE\u6807\u6CE8" : "\u5DF2\u9690\u85CF\u5E95\u56FE\u6807\u6CE8");
+        setLastMessage(visible ? tr("\u5DF2\u663E\u793A\u5E95\u56FE\u6807\u6CE8") : tr("\u5DF2\u9690\u85CF\u5E95\u56FE\u6807\u6CE8"));
       } catch (err) {
         setError(err?.message || String(err));
       }
@@ -2480,13 +2659,13 @@ ${item.stack}` : ""}`
           await persistViewState(activeViewId);
           reloadRuntime();
         }
-        setLastMessage("\u5DF2\u5237\u65B0\u89C6\u56FE");
+        setLastMessage(tr("\u5DF2\u5237\u65B0\u89C6\u56FE"));
       } catch (err) {
         setError(err?.message || String(err));
       }
     };
     const bannerError = error || runtimeError;
-    const bannerText = error ? `\u63A5\u53E3\u9519\u8BEF\uFF1A${error}` : runtimeError ? runtimeError : lastMessage;
+    const bannerText = error ? tr("\u63A5\u53E3\u9519\u8BEF\uFF1A{error}", { error }) : runtimeError ? runtimeError : lastMessage;
     return h(
       "div",
       { ref: workbenchRef, className: "dsh-arcgis-workbench" },
@@ -2496,7 +2675,7 @@ ${item.stack}` : ""}`
         { className: "dsh-arcgis-viewbar" },
         h(
           "div",
-          { className: "dsh-arcgis-view-tabs", role: "tablist", "aria-label": "\u89C6\u56FE\u5217\u8868" },
+          { className: "dsh-arcgis-view-tabs", role: "tablist", "aria-label": tr("\u89C6\u56FE\u5217\u8868") },
           (state?.views || []).map((view) => {
             const active = view.id === activeViewId;
             const is3d = view.viewType === "global-scene" || view.viewType === "local-scene";
@@ -2509,8 +2688,9 @@ ${item.stack}` : ""}`
                 tabIndex: 0,
                 className: "dsh-arcgis-view-tab",
                 "data-active": String(active),
-                title: `${view.title || "\u672A\u547D\u540D\u89C6\u56FE"}
-\u53F3\u952E\u53EF\u6253\u5370 / \u91CD\u547D\u540D / \u5220\u9664`,
+                title: tr("{title}\n\u53F3\u952E\u53EF\u6253\u5370 / \u91CD\u547D\u540D / \u5220\u9664", {
+                  title: view.title || tr("\u672A\u547D\u540D\u89C6\u56FE")
+                }),
                 onClick: () => {
                   if (!active) activateView(view.id);
                 },
@@ -2531,16 +2711,16 @@ ${item.stack}` : ""}`
                   }
                 }
               },
-              h("span", { className: "dsh-arcgis-view-tab-name" }, view.title || "\u672A\u547D\u540D\u89C6\u56FE"),
+              h("span", { className: "dsh-arcgis-view-tab-name" }, view.title || tr("\u672A\u547D\u540D\u89C6\u56FE")),
               view.readonly ? h(
                 "span",
-                { className: "dsh-arcgis-view-tab-kind", title: "\u53EA\u8BFB Portal Web Map / Web Scene" },
-                "\u53EA\u8BFB"
+                { className: "dsh-arcgis-view-tab-kind", title: tr("\u53EA\u8BFB Portal Web Map / Web Scene") },
+                tr("\u53EA\u8BFB")
               ) : null,
               is3d ? h(
                 "span",
                 { className: "dsh-arcgis-view-tab-kind" },
-                view.viewType === "local-scene" ? "\u5C40\u90E8" : "3D"
+                view.viewType === "local-scene" ? tr("\u5C40\u90E8") : "3D"
               ) : null,
               h(
                 "button",
@@ -2548,8 +2728,8 @@ ${item.stack}` : ""}`
                   type: "button",
                   className: "dsh-arcgis-view-tab-close",
                   disabled: onlyOne,
-                  title: onlyOne ? "\u81F3\u5C11\u4FDD\u7559\u4E00\u4E2A\u89C6\u56FE" : "\u5220\u9664\u89C6\u56FE",
-                  "aria-label": `\u5173\u95ED\u89C6\u56FE ${view.title || view.id}`,
+                  title: onlyOne ? tr("\u81F3\u5C11\u4FDD\u7559\u4E00\u4E2A\u89C6\u56FE") : tr("\u5220\u9664\u89C6\u56FE"),
+                  "aria-label": tr("\u5173\u95ED\u89C6\u56FE {title}", { title: view.title || view.id }),
                   onClick: (e) => {
                     e.stopPropagation();
                     deleteView(view.id);
@@ -2571,11 +2751,11 @@ ${item.stack}` : ""}`
               {
                 type: "button",
                 className: "dsh-arcgis-btn dsh-arcgis-btn-ghost",
-                title: activeView?.readonly ? "\u53EA\u8BFB Portal \u89C6\u56FE\u4E0D\u80FD\u4FEE\u6539\u5E95\u56FE" : `\u5E95\u56FE\uFF1A${activeBasemapInfo}`,
+                title: activeView?.readonly ? tr("\u53EA\u8BFB Portal \u89C6\u56FE\u4E0D\u80FD\u4FEE\u6539\u5E95\u56FE") : tr("\u5E95\u56FE\uFF1A{basemap}", { basemap: activeBasemapInfo }),
                 onClick: openBasemapMenu,
                 disabled: !activeViewId || Boolean(activeView?.readonly)
               },
-              "\u5E95\u56FE"
+              tr("\u5E95\u56FE")
             ),
             basemapOpen ? h(
               "div",
@@ -2583,7 +2763,7 @@ ${item.stack}` : ""}`
               h(
                 "div",
                 { className: "dsh-arcgis-menu-head" },
-                h("span", null, "\u5E95\u56FE"),
+                h("span", null, tr("\u5E95\u56FE")),
                 h(
                   "label",
                   { className: "dsh-arcgis-check dsh-arcgis-menu-check" },
@@ -2593,13 +2773,15 @@ ${item.stack}` : ""}`
                     disabled: !basemapLabelsTogglable,
                     onChange: (e) => setBasemapLabels(e.target.checked)
                   }),
-                  h("span", null, "\u663E\u793A\u6807\u6CE8")
+                  h("span", null, tr("\u663E\u793A\u6807\u6CE8"))
                 )
               ),
               activeBasemapDef?.kind === "portal" ? h(
                 "div",
                 { className: "dsh-arcgis-muted dsh-arcgis-menu-note" },
-                `\u5F53\u524D\u4F7F\u7528 Portal \u5E95\u56FE\uFF1A${activeBasemapDef.title || "\u672A\u547D\u540D\u5E95\u56FE"}`
+                tr("\u5F53\u524D\u4F7F\u7528 Portal \u5E95\u56FE\uFF1A{title}", {
+                  title: tr(activeBasemapDef.title || "\u672A\u547D\u540D\u5E95\u56FE")
+                })
               ) : null,
               basemaps.map(
                 (item) => h(
@@ -2611,7 +2793,7 @@ ${item.stack}` : ""}`
                     "data-active": String(item.id === activeBasemapId),
                     onClick: () => chooseBasemap(item)
                   },
-                  h("span", null, item.title || item.id),
+                  h("span", null, tr(item.title || item.id)),
                   item.id === activeBasemapId ? h("span", null, "\u2713") : null
                 )
               )
@@ -2629,14 +2811,14 @@ ${item.stack}` : ""}`
             key: `${sessionId || ""}:${activeViewId}:${activeSpatialReference}:${frameReload}:${runtimeUrl}:${activeView?.readonly ? activeView?.portalItem?.savedAt || activeView?.portalItem?.itemModified || "" : ""}`,
             ref: iframeRef,
             className: "dsh-arcgis-map-frame",
-            title: "ArcGIS \u5730\u56FE",
+            title: tr("ArcGIS \u5730\u56FE"),
             src: `${runtimeUrl}?mode=${encodeURIComponent(
               activeView?.viewType === "global-scene" ? "global" : activeView?.viewType === "local-scene" ? "local" : "map"
             )}${activeView?.spatialReference ? `&sr=${encodeURIComponent(activeView.spatialReference)}` : ""}${activeViewId ? `&viewId=${encodeURIComponent(activeViewId)}` : ""}${sessionId ? `&sessionId=${encodeURIComponent(sessionId)}` : ""}&parentOrigin=${encodeURIComponent(window.location.origin)}&cmdToken=${encodeURIComponent(cmdTokenRef.current)}`
           }) : h(
             "div",
             { className: "dsh-arcgis-map-placeholder" },
-            activeViewId ? state?.runtimeError ? `Vite \u8FD0\u884C\u65F6\u542F\u52A8\u5931\u8D25\uFF1A${state.runtimeError}` : "\u6B63\u5728\u542F\u52A8\u672C\u5730 Vite \u8FD0\u884C\u65F6\u2026" : "\u6B63\u5728\u51C6\u5907\u89C6\u56FE\u2026"
+            activeViewId ? state?.runtimeError ? tr("Vite \u8FD0\u884C\u65F6\u542F\u52A8\u5931\u8D25\uFF1A{error}", { error: state.runtimeError }) : tr("\u6B63\u5728\u542F\u52A8\u672C\u5730 Vite \u8FD0\u884C\u65F6\u2026") : tr("\u6B63\u5728\u51C6\u5907\u89C6\u56FE\u2026")
           ),
           h(
             "div",
@@ -2649,7 +2831,7 @@ ${item.stack}` : ""}`
             runtimeError ? h(
               "button",
               { type: "button", className: "dsh-arcgis-btn", onClick: reloadRuntime },
-              "\u91CD\u65B0\u52A0\u8F7D"
+              tr("\u91CD\u65B0\u52A0\u8F7D")
             ) : null,
             h(
               "button",
@@ -2662,7 +2844,7 @@ ${item.stack}` : ""}`
                   setLastMessage("");
                 }
               },
-              "\u5173\u95ED"
+              tr("\u5173\u95ED")
             )
           )
         )
@@ -2701,7 +2883,7 @@ ${item.stack}` : ""}`
                 refreshView(targetId);
               }
             },
-            "\u5237\u65B0\u89C6\u56FE"
+            tr("\u5237\u65B0\u89C6\u56FE")
           ),
           h(
             "button",
@@ -2715,7 +2897,7 @@ ${item.stack}` : ""}`
                 openPrintDialog();
               }
             },
-            "\u6253\u5370\u51FA\u56FE"
+            tr("\u6253\u5370\u51FA\u56FE")
           ),
           h(
             "button",
@@ -2728,7 +2910,7 @@ ${item.stack}` : ""}`
                 if (target) setRenameTarget(target);
               }
             },
-            "\u91CD\u547D\u540D\u89C6\u56FE"
+            tr("\u91CD\u547D\u540D\u89C6\u56FE")
           ),
           h(
             "button",
@@ -2742,7 +2924,7 @@ ${item.stack}` : ""}`
                 deleteView(targetId);
               }
             },
-            "\u5220\u9664\u89C6\u56FE"
+            tr("\u5220\u9664\u89C6\u56FE")
           )
         )
       ] : null,
@@ -2759,13 +2941,14 @@ ${item.stack}` : ""}`
       React.useEffect(() => {
         let alive = true;
         let timer = 0;
+        api("/prewarm", { method: "POST" }, sessionId).catch(() => {
+        });
         const tick = async () => {
           if (alive) {
             try {
-              const [jobsRes, focusRes] = await Promise.all([
-                api("/jobs/pending", {}, sessionId).catch(() => null),
-                api("/focus/pending", {}, sessionId).catch(() => null)
-              ]);
+              const pending = await api("/pending", {}, sessionId).catch(() => null);
+              const focusRes = pending?.focus || null;
+              const jobsRes = pending?.jobs?.length ? pending : null;
               if (focusRes?.pending) {
                 openArcgisPanel(runtime, sessionId);
                 try {
@@ -2790,9 +2973,9 @@ ${item.stack}` : ""}`
             } catch {
             }
           }
-          if (alive) timer = setTimeout(tick, document.hidden ? 3e3 : 1200);
+          if (alive) timer = setTimeout(tick, document.hidden ? 3e3 : 600);
         };
-        timer = setTimeout(tick, 600);
+        timer = setTimeout(tick, 300);
         return () => {
           alive = false;
           clearTimeout(timer);
@@ -2868,11 +3051,11 @@ ${item.stack}` : ""}`
           h(
             "div",
             { className: "dsh-arcgis-fallback-card" },
-            h("div", { className: "dsh-arcgis-brand-title" }, "ArcGIS \u89C6\u56FE\u754C\u9762\u5F02\u5E38"),
+            h("div", { className: "dsh-arcgis-brand-title" }, tr("ArcGIS \u89C6\u56FE\u754C\u9762\u5F02\u5E38")),
             h(
               "div",
               { className: "dsh-arcgis-empty" },
-              "\u5730\u56FE\u670D\u52A1\u4ECD\u5728\u8FD0\u884C\uFF0C\u53EF\u4EE5\u91CD\u65B0\u6E32\u67D3\u8FD9\u4E2A\u9762\u677F\u3002"
+              tr("\u5730\u56FE\u670D\u52A1\u4ECD\u5728\u8FD0\u884C\uFF0C\u53EF\u4EE5\u91CD\u65B0\u6E32\u67D3\u8FD9\u4E2A\u9762\u677F\u3002")
             ),
             h(
               "div",
@@ -2880,7 +3063,7 @@ ${item.stack}` : ""}`
               h(
                 "button",
                 { type: "button", className: "dsh-arcgis-btn", onClick: this.retry },
-                "\u91CD\u65B0\u6E32\u67D3"
+                tr("\u91CD\u65B0\u6E32\u67D3")
               ),
               this.props.onExit ? h(
                 "button",
@@ -2889,7 +3072,7 @@ ${item.stack}` : ""}`
                   className: "dsh-arcgis-btn dsh-arcgis-btn-primary",
                   onClick: this.props.onExit
                 },
-                "\u9000\u51FA\u5DE5\u4F5C\u53F0"
+                tr("\u9000\u51FA\u5DE5\u4F5C\u53F0")
               ) : null
             )
           )
@@ -2897,10 +3080,18 @@ ${item.stack}` : ""}`
       }
     };
     function apply(ctx) {
-      const t = typeof ctx.locale?.bind === "function" ? ctx.locale.bind(NS) : (key) => zh[key] || key;
+      const t = typeof ctx.locale?.bind === "function" ? ctx.locale.bind(NS) : (key) => zh2[key] || key;
+      translateText = (text) => {
+        try {
+          const value = t(text);
+          return typeof value === "string" && value ? value : text;
+        } catch {
+          return text;
+        }
+      };
       if (ctx.locale?.register) {
         ctx.effect(
-          () => ctx.locale.register(NS, { zh, en }),
+          () => ctx.locale.register(NS, { zh: zh2, en: en2 }),
           "dsh-arcgis-services-viewer: dictionaries"
         );
       }

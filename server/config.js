@@ -1,6 +1,9 @@
 // Plugin-level configuration stored beside the host workspace views.
 import crypto from 'node:crypto';
 import { readJsonFile, writeJsonFile } from './json-file.js';
+import portalUrl from './portal-url.cjs';
+
+export const normalizePortalUrl = portalUrl.normalizePortalUrl;
 
 export const DEFAULT_TIANDITU_KEY = '92e35665230f386808adcc605caf9f72';
 export const DEFAULT_TIANDITU_SERVER_KEY = DEFAULT_TIANDITU_KEY;
@@ -67,13 +70,6 @@ function nowIso() {
 
 export function hashId(prefix, text) {
   return `${prefix}_${crypto.createHash('sha1').update(String(text || '')).digest('hex').slice(0, 10)}`;
-}
-
-export function normalizePortalUrl(value) {
-  let url = String(value || '').trim().replace(/\/+$/, '');
-  if (!url) return '';
-  url = url.replace(/\/sharing\/rest$/i, '').replace(/\/home$/i, '');
-  return url.replace(/\/+$/, '');
 }
 
 function normalizeViewer(raw = {}) {
