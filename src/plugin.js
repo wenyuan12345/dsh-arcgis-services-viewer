@@ -1325,7 +1325,7 @@ function Workbench({ runtime, sessionId }) {
       } catch (err) {
         if (alive) setError(err?.message || String(err));
       } finally {
-        if (alive) timer = setTimeout(load, document.hidden ? 3000 : 1000);
+        if (alive) timer = setTimeout(load, document.hidden ? 3000 : 500);
       }
     };
     load();

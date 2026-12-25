@@ -1,5 +1,6 @@
-// Minimal Electron E2E smoke test for the Vite + full @arcgis/core runtime.
-// Requires Electron to be available in an ancestor node_modules (e.g. the repo root).
+// Electron E2E smoke test for the Vite + full @arcgis/core runtime.
+// Requires Electron to be available in the plugin, an ancestor node_modules,
+// or the sibling geoview checkout (or DSH_ELECTRON_PATH).
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -37,10 +38,152 @@ function resolveElectron() {
   );
 }
 
+function listen(server) {
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      server.off('error', reject);
+      resolve();
+    });
+  });
+}
+
+function startMockArcGisService() {
+  const stats = { activeMetadata: 0, maxMetadata: 0, requestsByLayer: [0, 0, 0] };
+  const fields = [
+    { name: 'OBJECTID', type: 'esriFieldTypeOID', alias: 'OBJECTID', nullable: false, editable: false },
+    { name: 'NAME', type: 'esriFieldTypeString', alias: 'NAME', length: 64, nullable: true, editable: true },
+  ];
+  const extentOf = (id) => {
+    const offset = id * 100000;
+    return {
+      xmin: 1000000 + offset,
+      ymin: 1000000,
+      xmax: 1100000 + offset,
+      ymax: 1100000,
+      spatialReference: { wkid: 3857, latestWkid: 3857 },
+    };
+  };
+  const layerMeta = (id) => ({
+    id,
+    name: `Layer ${'ABC'[id] || id}`,
+    type: 'Feature Layer',
+    description: 'smoke service',
+    copyrightText: '',
+    defaultVisibility: true,
+    currentVersion: 11.2,
+    geometryType: 'esriGeometryPoint',
+    hasAttachments: false,
+    hasM: false,
+    hasZ: false,
+    objectIdField: 'OBJECTID',
+    displayField: 'NAME',
+    fields,
+    spatialReference: { wkid: 3857, latestWkid: 3857 },
+    extent: extentOf(id),
+    fullExtent: extentOf(id),
+    capabilities: 'Query',
+    supportsAdvancedQueries: true,
+    maxRecordCount: 100,
+    supportsStatistics: true,
+    drawingInfo: {
+      renderer: {
+        type: 'simple',
+        symbol: {
+          type: 'esriSMS',
+          style: 'circle',
+          color: [0, 128, 255, 255],
+          size: 8,
+          angle: 0,
+          xoffset: 0,
+          yoffset: 0,
+          outline: {
+            type: 'esriSLS',
+            style: 'solid',
+            color: [255, 255, 255, 255],
+            width: 1,
+          },
+        },
+        label: '',
+        description: '',
+      },
+    },
+  });
+  const serviceRoot = {
+    currentVersion: 11.2,
+    serviceDescription: 'smoke service',
+    mapName: 'Smoke',
+    spatialReference: { wkid: 3857, latestWkid: 3857 },
+    layers: [0, 1, 2].map((id) => ({
+      id,
+      name: `Layer ${'ABC'[id]}`,
+      parentLayerId: -1,
+      defaultVisibility: true,
+      subLayerIds: null,
+      minScale: 0,
+      maxScale: 0,
+    })),
+    fullExtent: {
+      xmin: 1000000,
+      ymin: 1000000,
+      xmax: 1300000,
+      ymax: 1100000,
+      spatialReference: { wkid: 3857, latestWkid: 3857 },
+    },
+  };
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url || '/', 'http://localhost');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Headers', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+    if (req.method === 'OPTIONS') {
+      res.statusCode = 204;
+      res.end();
+      return;
+    }
+    const sendJson = (payload, status = 200) => {
+      res.statusCode = status;
+      res.setHeader('content-type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify(payload));
+    };
+    const layerMatch = url.pathname.match(/\/FeatureServer\/(\d+)$/i);
+    if (layerMatch) {
+      const id = Number(layerMatch[1]);
+      if (id < 0 || id > 2) {
+        sendJson({ error: { code: 404, message: 'layer not found' } }, 404);
+        return;
+      }
+      stats.activeMetadata += 1;
+      stats.maxMetadata = Math.max(stats.maxMetadata, stats.activeMetadata);
+      stats.requestsByLayer[id] += 1;
+      const delay = [350, 180, 60][id] ?? 20;
+      setTimeout(() => {
+        stats.activeMetadata -= 1;
+        sendJson(layerMeta(id));
+      }, delay);
+      return;
+    }
+    if (/\/FeatureServer\/\d+\/query$/i.test(url.pathname)) {
+      sendJson({
+        features: [],
+        fields,
+        geometryType: 'esriGeometryPoint',
+        spatialReference: { wkid: 3857, latestWkid: 3857 },
+      });
+      return;
+    }
+    if (/\/FeatureServer\/?$/i.test(url.pathname)) {
+      sendJson(serviceRoot);
+      return;
+    }
+    sendJson({ error: { code: 404, message: 'not found' } }, 404);
+  });
+  return { server, stats };
+}
+
 const electronPath = resolveElectron();
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-arcgis-smoke-'));
 const workspaceDir = path.join(tempDir, 'workspace');
-const electronMain = path.join(tempDir, 'main.cjs');
 
 const workspace = new ViewerWorkspace({ hostWorkspace: workspaceDir });
 workspace.init();
@@ -55,7 +198,8 @@ workspace.writePaint(
     "  if (!scene || scene.mode !== 'map' || !Array.isArray(scene.layers)) throw new Error('bad ctx.scene');",
     '  const renderer = new SimpleRenderer({ symbol: { type: "simple-marker", color: new Color([255, 0, 0, 0.5]) } });',
     '  ctx.log("smoke paint log");',
-    '  window.__paintSmoke = { rendererType: renderer.type, sceneMode: scene.mode };',
+    '  window.__paintRuns = (window.__paintRuns || 0) + 1;',
+    '  window.__paintSmoke = { rendererType: renderer.type, sceneMode: scene.mode, version: 1, runs: window.__paintRuns };',
     '  return () => {};',
     '}',
   ].join('\n')
@@ -72,6 +216,10 @@ workspace.setViewState(viewId, {
   camera: null,
 });
 
+const mock = startMockArcGisService();
+await listen(mock.server);
+const mockBase = `http://127.0.0.1:${mock.server.address().port}`;
+
 const viteRuntime = new ViteRuntimeManager({
   baseDir: path.join(workspaceDir, '.dsh-arcgis-services-viewer'),
   pluginDir: root,
@@ -87,148 +235,30 @@ const handler = createApiHandler({
   focus: new FocusNotifier(),
 });
 const server = http.createServer(handler);
-await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-const apiPort = server.address().port;
+await listen(server);
+const apiBase = `http://127.0.0.1:${server.address().port}`;
 
 try {
   const runtimeUrl = await viteRuntime.viewUrl(workspace.taskDir(viewId));
   const origin = new URL(runtimeUrl).origin;
   const url = `${runtimeUrl}?mode=map&sr=3857`;
+  // Exercise the new background prewarm hook before launching the browser.
+  await viteRuntime.prewarm(workspace.taskDir(viewId));
 
-  fs.writeFileSync(
-    electronMain,
-    `const fs = require('fs');
-const { app, BrowserWindow, nativeImage } = require('electron');
-const url = ${JSON.stringify(url)};
-const origin = ${JSON.stringify(origin)};
-const paintPath = ${JSON.stringify(workspace.paintPath(viewId))};
-app.whenReady().then(() => {
-  const win = new BrowserWindow({ show: false, width: 1000, height: 700, webPreferences: { backgroundThrottling: false } });
-  const external = [];
-  const localRequests = [];
-  win.webContents.session.webRequest.onCompleted({ urls: ['*://*/*'] }, (details) => {
-    if (details.url.startsWith(origin + '/') || details.url.startsWith('http://127.0.0.1:${apiPort}/')) {
-      localRequests.push(details.url);
-    } else {
-      external.push(details.url);
-    }
-  });
-  let runSeq = 0;
-  win.webContents.on('did-finish-load', async () => {
-    const seq = ++runSeq;
-    await new Promise((resolve) => setTimeout(resolve, 1800));
-    if (seq !== runSeq) return;
-    try {
-      const out = await win.webContents.executeJavaScript(\`(async () => {
-        const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-        window.__smokeEvents = [];
-        window.addEventListener('geoview:scene', (event) => {
-          window.__smokeEvents.push(event.detail);
-        });
-        for (let i = 0; i < 150 && !(window.__paintSmoke && window.__scene?.view?.ready); i += 1) await wait(300);
-        const view = window.__scene && window.__scene.view;
-        for (let i = 0; i < 30 && view?.extent; i += 1) {
-          if (
-            Math.abs(view.extent.ymin - 4000000) < 5000 &&
-            Math.abs(view.extent.ymax - 5000000) < 5000
-          ) {
-            break;
-          }
-          await wait(300);
-        }
-        return {
-          ready: Boolean(view && view.ready),
-          extent: view && view.extent ? view.extent.toJSON() : null,
-          paintSmoke: window.__paintSmoke || null,
-        };
-      })()\`);
-      fs.writeFileSync(
-        paintPath,
-        [
-          "import SimpleRenderer from '@arcgis/core/renderers/SimpleRenderer.js';",
-          'export function paint(ctx) {',
-          '  const scene = ctx.scene();',
-          '  if (!scene || scene.mode !== "map" || !Array.isArray(scene.layers)) throw new Error("bad ctx.scene");',
-          '  const renderer = new SimpleRenderer({ symbol: { type: "simple-marker", color: [0, 128, 255, 0.5] } });',
-          '  ctx.log("smoke paint log hmr");',
-          '  window.__paintSmoke = { rendererType: renderer.type, sceneMode: scene.mode, version: 2 };',
-          '  return () => {};',
-          '}',
-        ].join('\\n'),
-        'utf8'
-      );
-      out.hmr = await win.webContents.executeJavaScript(\`(async () => {
-        const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-        for (let i = 0; i < 60 && window.__paintSmoke?.version !== 2; i += 1) await wait(250);
-        for (let i = 0; i < 40 && !window.__smokeEvents.some((e) => e?.type === 'applied' && e.scene); i += 1) await wait(250);
-        const applied = [...window.__smokeEvents].reverse().find((e) => e?.type === 'applied' && e.scene) || null;
-        return {
-          version: window.__paintSmoke?.version || 0,
-          rendererType: window.__paintSmoke?.rendererType || null,
-          appliedScene: applied ? applied.scene : null,
-        };
-      })()\`);
-      out.screenshot = await win.webContents.executeJavaScript(\`(async () => {
-        const call = (cmd, args) => new Promise((resolve) => {
-          const id = 'smoke-' + cmd + '-' + Math.random().toString(36).slice(2);
-          const onEvent = (event) => {
-            const msg = event.detail;
-            if (!msg || msg.type !== 'cmd-reply' || msg.id !== id) return;
-            window.removeEventListener('geoview:scene', onEvent);
-            resolve(msg);
-          };
-          window.addEventListener('geoview:scene', onEvent);
-          window.postMessage({ source: 'dsh-arcgis-shell', type: 'cmd', id, cmd, args }, '*');
-          setTimeout(() => {
-            window.removeEventListener('geoview:scene', onEvent);
-            resolve({ timeout: true });
-          }, 30000);
-        });
-        const png = await call('takeScreenshot', { format: 'png' });
-        const jpg = await call('takeScreenshot', { format: 'jpg', quality: 0.9 });
-        return {
-          pngOk: Boolean(png.ok),
-          pngFormat: png.data?.format || null,
-          pngBackground: png.data?.background || null,
-          pngDataUrl: png.data?.dataUrl || '',
-          pngError: png.error || null,
-          jpgOk: Boolean(jpg.ok),
-          jpgFormat: jpg.data?.format || null,
-          jpgPrefix: String(jpg.data?.dataUrl || '').slice(0, 24),
-          jpgError: jpg.error || null,
-        };
-      })()\`);
-      const pngImage = out.screenshot.pngDataUrl
-        ? nativeImage.createFromDataURL(out.screenshot.pngDataUrl)
-        : null;
-      if (pngImage) {
-        const bitmap = pngImage.toBitmap();
-        out.screenshot.pngSize = pngImage.getSize();
-        out.screenshot.pngFirstPixel = [bitmap[0], bitmap[1], bitmap[2], bitmap[3]];
-      }
-      delete out.screenshot.pngDataUrl;
-      out.localRequestCount = localRequests.length;
-      out.externalRequests = external.slice(0, 5);
-      console.log('SMOKE_RESULT=' + JSON.stringify(out));
-    } catch (err) {
-      console.log('SMOKE_ERROR=' + JSON.stringify({ message: err && err.message ? err.message : String(err) }));
-    } finally {
-      if (seq === runSeq) app.quit();
-    }
-  });
-  win.loadURL(url);
-  setTimeout(() => {
-    console.error('SMOKE_TIMEOUT');
-    app.quit();
-  }, 60000);
-});`,
-    'utf8'
-  );
-
+  const electronMain = path.join(root, 'scripts', 'smoke-electron-main.cjs');
   const output = await new Promise((resolve, reject) => {
     const child = spawn(electronPath, [electronMain], {
       cwd: root,
-      env: { ...process.env, ELECTRON_ENABLE_LOGGING: '0' },
+      env: {
+        ...process.env,
+        ELECTRON_ENABLE_LOGGING: '0',
+        SMOKE_URL: url,
+        SMOKE_ORIGIN: origin,
+        SMOKE_PAINT: workspace.paintPath(viewId),
+        SMOKE_VIEW_ID: viewId,
+        SMOKE_API: apiBase,
+        SMOKE_MOCK: mockBase,
+      },
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
     });
@@ -236,8 +266,12 @@ app.whenReady().then(() => {
     let stderr = '';
     const timer = setTimeout(() => {
       child.kill();
-      reject(new Error('Electron smoke test timed out'));
-    }, 75000);
+      reject(
+        new Error(
+          `Electron smoke test timed out\nSTDOUT:\n${stdout.slice(-2000)}\nSTDERR:\n${stderr.slice(-2000)}`
+        )
+      );
+    }, 105000);
     child.stdout.on('data', (chunk) => {
       stdout += chunk.toString();
     });
@@ -272,7 +306,7 @@ app.whenReady().then(() => {
   ) {
     throw new Error(`视图范围未恢复：${JSON.stringify(result.extent)}`);
   }
-  if (!result.hmr || result.hmr.version !== 2) {
+  if (!result.hmr || result.hmr.version !== 2 || !(result.hmr.runs >= 2)) {
     throw new Error(`paint.js HMR 未生效：${JSON.stringify(result.hmr)}`);
   }
   if (!result.hmr.appliedScene || !Array.isArray(result.hmr.appliedScene.layers)) {
@@ -294,11 +328,36 @@ app.whenReady().then(() => {
   ) {
     throw new Error(`JPG 截图格式不正确：${JSON.stringify(result.screenshot)}`);
   }
+  if (
+    !result.layers?.replyOk ||
+    JSON.stringify(result.layers.order) !== JSON.stringify(['Layer A', 'Layer B', 'Layer C'])
+  ) {
+    throw new Error(`并行图层顺序不正确：${JSON.stringify(result.layers)}`);
+  }
+  if (
+    mock.stats.maxMetadata < 2 ||
+    mock.stats.requestsByLayer.some((count) => count !== 1)
+  ) {
+    throw new Error(
+      `图层元数据未并行加载或旧图层被重复加载：maxConcurrent=${mock.stats.maxMetadata}, requestsByLayer=${JSON.stringify(mock.stats.requestsByLayer)}`
+    );
+  }
+  if (!result.layers.center || Math.abs(result.layers.center.x - 20500000) > 100000) {
+    throw new Error(`未缩放到最后一个可缩放图层：${JSON.stringify(result.layers.center)}`);
+  }
+  if (
+    !result.assetRefresh?.ok ||
+    !(result.assetRefresh.runsAfter > result.assetRefresh.runsBefore) ||
+    !(result.assetRefresh.appliedAfter > result.assetRefresh.appliedBefore)
+  ) {
+    throw new Error(`非 JS 文件写入未触发即时重应用：${JSON.stringify(result.assetRefresh)}`);
+  }
   console.log(
-    `[smoke] vite runtime OK: ${result.localRequestCount} local requests, paint renderer=${result.paintSmoke.rendererType}, hmr v${result.hmr.version}, scene layers=${result.hmr.appliedScene.layers.length}, white screenshot=${result.screenshot.pngFirstPixel.join(',')}`
+    `[smoke] vite runtime OK: ${result.localRequestCount} local requests, paint renderer=${result.paintSmoke.rendererType}, hmr v${result.hmr.version}, layers=${result.layers.order.join('/')} (max metadata concurrency=${mock.stats.maxMetadata}, requests/layer=${mock.stats.requestsByLayer.join('/')}), asset refresh runs=${result.assetRefresh.runsBefore}->${result.assetRefresh.runsAfter}, white screenshot=${result.screenshot.pngFirstPixel.join(',')}`
   );
 } finally {
   await viteRuntime.stop().catch(() => {});
-  server.close();
+  await new Promise((resolve) => server.close(resolve));
+  await new Promise((resolve) => mock.server.close(resolve));
   fs.rmSync(tempDir, { recursive: true, force: true });
 }

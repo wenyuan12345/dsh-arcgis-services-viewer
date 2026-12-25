@@ -77,7 +77,7 @@ const ARCGIS_VIEWER_PROMPT = `## ArcGIS 地图可视化工作台（dsh-arcgis-se
 
 ### 数据加载工作流
 1. 用户直接给 ArcGIS REST、WMTS、WFS、GeoJSON 或 CSV URL 时，跳过 \`arcgis_search_portal\`，直接 \`arcgis_describe_service\` / \`arcgis_add_service_to_map\` 用 URL；ArcGIS REST URL 可以是服务根，也可以是 .../MapServer/0 这样的子图层地址；.geojson、.csv、WMTS、WFS 地址用对应 mode（geojson / csv / wmts / wfs）。其他情况先 \`arcgis_search_portal\` 确认当前活动门户里有哪些服务，不要凭印象编造服务名。外部服务如果不是当前 Portal 的联邦服务，可能无法使用 Portal token，失败时说明原因。
-2. 用 \`arcgis_describe_service\` 确认服务类型、图层、字段、空间参考和是否支持 DynamicLayers；不要猜字段。
+2. 需要先看服务类型、子图层清单、字段、空间参考或 DynamicLayers 支持时用 \`arcgis_describe_service\`；如果用户已给出明确 URL（含目标子图层）或 Portal 条目、不需要提前枚举，可跳过单独 describe，直接 \`arcgis_add_service_to_map\`（内部会读取元数据并校验字段）。
 3. 用 \`arcgis_add_service_to_map\` 加载（可传 mode）：
    - 整个 MapServer → MapImageLayer（dynamic）；MapServer 子图层默认 FeatureLayer（feature），需要客户端按字段渲染时用 feature
    - 缓存切片 MapServer / Tile Layer → mode: tile（TileLayer）
@@ -89,6 +89,7 @@ const ARCGIS_VIEWER_PROMPT = `## ArcGIS 地图可视化工作台（dsh-arcgis-se
    - 定向影像 → mode: oriented-imagery（OrientedImageryLayer）
    - WMTS → mode: wmts；WMS → mode: wms；WFS → mode: wfs；Vector Tile → mode: vector-tile；OGC FeatureServer → mode: ogc-feature
    - GeoJSON 条目 / .geojson URL → mode: geojson（GeoJSONLayer）；CSV → mode: csv（CSVLayer）；WFS → mode: wfs（WFSLayer）
+   - 同一个 MapServer / FeatureServer 需要加载多个子图层（例如 0、1、2 三个图层分别配色）时，直接传 \`layer_ids: "0,1,2"\` 或 \`layer_ids: "all"\` 一次加载全部；插件会一次加完并并行加载，不要逐个反复调用 add_service_to_map。
    - 检测到 SceneServer / 3D Tiles / 需要局部坐标系的 Voxel 时，插件会自动创建并切换到合适的三维场景（Voxel 局部场景坐标系与服务一致）；不要在 paint.js 里手动 add 图层。
    - 工具结果里的场景快照如果出现“超出可见比例尺”（图层设置了 minScale/maxScale，当前视图比例尺不在可见范围内），说明该图层当前不会在地图上绘制：不要回复“运行状态正常/图层已显示”，要告诉用户需要放大到 1:xxx 以内（或已自动定位到可见比例尺）；默认无底图时灰色背景是正常现象，用户需要底图时再用 \`arcgis_set_basemap\` 选天地图。
 4. 只有用户要求可视化/样式/配色时才写样式到 paint.js（FeatureLayer 用 \`ctx.layer(标题/id/url)\`；MapImageLayer 子图层用 \`ctx.findSublayer(子图层 id/标题)\`；SceneLayer 主要用可见性/透明度）；只要求加载服务时，加载完成后汇报并停下，不要主动写 paint.js。
@@ -1246,7 +1247,7 @@ export function apply(ctx) {
   const addServiceDefinition = {
     name: TOOL_NAMES.addService,
     description:
-      'Add a service from the active Portal or direct URL to the active view. Supports dynamic MapServer, FeatureLayer, TileLayer, WMTS, WMS, WFS, GeoJSON, CSV, 3D Tiles, SceneServer/Voxel and oriented imagery. Use mode to pick loading: auto / feature / dynamic / tile / imagery / imagery-tile / wmts / geojson / csv / wfs / subtype / voxel / 3dtiles / oriented-imagery / wms / vector-tile / ogc-feature. SceneServer / 3D Tiles / Voxel auto-create and switch to a suitable 3D scene when needed. Public Portal items work without login; private items return needsLogin and open Portal settings. This tool only loads layers and does not style them: when the user only asks to load a service, stop after loading and do not call arcgis_write_paint unless the user also asked for styling/visualization.',
+      'Add a service from the active Portal or direct URL to the active view. Supports dynamic MapServer, FeatureLayer, TileLayer, WMTS, WMS, WFS, GeoJSON, CSV, 3D Tiles, SceneServer/Voxel and oriented imagery. Use mode to pick loading: auto / feature / dynamic / tile / imagery / imagery-tile / wmts / geojson / csv / wfs / subtype / voxel / 3dtiles / oriented-imagery / wms / vector-tile / ogc-feature. Use layer_ids ("0,1,2" or "all") to add several MapServer/FeatureServer sublayers in one call instead of repeated calls. SceneServer / 3D Tiles / Voxel auto-create and switch to a suitable 3D scene when needed. Public Portal items work without login; private items return needsLogin and open Portal settings. This tool only loads layers and does not style them: when the user only asks to load a service, stop after loading and do not call arcgis_write_paint unless the user also asked for styling/visualization.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -1257,6 +1258,11 @@ export function apply(ctx) {
           description: 'Portal item title, 32-char item id, or ArcGIS REST/WMTS/WMS/WFS/GeoJSON/CSV URL.',
         },
         layer_id: { type: 'string', description: 'Optional sublayer id as a string.' },
+        layer_ids: {
+          type: 'string',
+          description:
+            'Optional comma-separated sublayer ids or "all" to add multiple layers from the same service in one call (e.g. "0,1,2"). Each sublayer becomes its own layer; prefer this over repeated calls when loading several MapServer/FeatureServer sublayers.',
+        },
         mode: {
           type: 'string',
           description:
@@ -1274,6 +1280,7 @@ export function apply(ctx) {
         properties: {
           viewId: { type: 'string' },
           layer: { type: 'object' },
+          layers: { type: 'array' },
           created: { type: 'boolean' },
           createdView: { type: 'boolean' },
           viewType: { type: 'string' },
@@ -1296,126 +1303,174 @@ export function apply(ctx) {
       const modeValue = String(args.mode || 'auto').toLowerCase();
       if (!ALLOWED_MODES.has(modeValue)) throw new Error(`不支持的 mode：${modeValue}`);
       const resolved = await resolveServiceRef(config, service, { modeValue });
-      const info = await describeResolved(config, resolved, args.layer_id, modeValue);
-      const rawLayerId = parseRawLayerId(args.layer_id);
+      const layerIdsArg = String(args.layer_ids ?? '').trim();
+      const allLayers = /^all$/i.test(layerIdsArg);
+      const listedIds =
+        layerIdsArg && !allLayers
+          ? layerIdsArg
+              .split(',')
+              .map((entry) => entry.trim())
+              .filter(Boolean)
+          : [];
+      const singleRawId = parseRawLayerId(args.layer_id);
+      const requestedIds = listedIds.length
+        ? listedIds
+        : singleRawId !== undefined
+          ? [singleRawId]
+          : [];
+      const info = await describeResolved(
+        config,
+        resolved,
+        requestedIds.length === 1 ? requestedIds[0] : undefined,
+        modeValue
+      );
       const item = resolved.item;
       const profile = resolved.profile;
       const endpoint = info.endpoint;
       const first = info.layers?.[0] || null;
-      let spec;
-      let layerSpatialReference = null;
-
-      if (info.specialKind) {
-        const kind = modeValue && modeValue !== 'auto' ? modeValue : info.specialKind;
-        const requested = rawLayerId ?? parseRawLayerId(item.layerId);
-        const layerMeta =
-          (info.layers || []).find((layer) => String(layer.id) === String(requested)) ||
-          first ||
-          null;
-        const effectiveId = requested ?? layerMeta?.id ?? null;
-        const baseName = info.name || item.title || service;
-        let title =
-          String(args.title || '').trim() ||
-          (info.layers?.length > 1 && layerMeta?.title
-            ? `${baseName}/${layerMeta.title}`
-            : baseName);
-        const specBase = {
-          url: info.serviceUrl,
-          title,
-          kind,
-          serviceName: item.id ? item.title || info.serviceUrl : info.serviceUrl,
-          ...(effectiveId !== null && effectiveId !== undefined
-            ? { layerId: endpoint === 'MapServer' ? Number(effectiveId) || effectiveId : effectiveId }
-            : {}),
-          ...layerFieldMeta(layerMeta),
-        };
-        if (kind === 'wmts') {
-          const activeId = effectiveId ?? layerMeta?.id ?? info.layers?.[0]?.id ?? null;
-          if (activeId !== null && activeId !== undefined) specBase.activeLayer = { id: String(activeId) };
-        } else if (kind === 'wms') {
-          const layers = requested !== undefined && layerMeta
-            ? [layerMeta]
-            : info.layers || [];
-          specBase.sublayers = layers.map((layer) => ({ name: String(layer.name || layer.id), title: layer.title || layer.name || String(layer.id) }));
-        } else if (kind === 'wfs') {
-          const featureType = layerMeta?.name || requested || info.layers?.[0]?.name || null;
-          if (featureType) specBase.featureType = featureType;
-        } else if (kind === 'ogc-feature') {
-          const collectionId = layerMeta?.id || requested || info.layers?.[0]?.id || null;
-          if (collectionId) specBase.collectionId = String(collectionId);
-        }
-        spec = specBase;
-      } else {
-        const requestedNum =
-          rawLayerId !== undefined
-            ? parseNumericLayerId(rawLayerId)
-            : item.layerId ?? serviceUrl.normalizeServiceRef(item.url || '').layerId;
-        if (Number.isNaN(requestedNum)) throw new Error('该服务只接受数字图层 id');
-        const effectiveLayerId =
-          requestedNum !== undefined && requestedNum !== null
-            ? requestedNum
-            : endpoint === 'MapServer'
-              ? null
-              : first?.id ?? null;
-        const layerMeta =
-          (info.layers || []).find((layer) => Number(layer.id) === Number(effectiveLayerId)) ||
-          first ||
-          null;
-        layerSpatialReference =
-          Number(layerMeta?.spatialReference || info.spatialReference) || null;
-        const kind = classifyKind(endpoint, effectiveLayerId, layerMeta, modeValue);
-        if (modeValue === 'feature' && layerMeta && layerMeta.canBeFeatureLayer === false) {
-          throw new Error(`图层 [${effectiveLayerId}] 不是可用 FeatureLayer 加载的要素图层`);
-        }
-        let url = buildLayerUrl(endpoint, info.serviceUrl, kind, effectiveLayerId);
-        let sublayers;
-        if (endpoint === 'MapServer' && effectiveLayerId !== null && kind === 'dynamic') {
-          url = info.serviceUrl;
-          sublayers = [{ id: effectiveLayerId, title: layerMeta?.name || layerMeta?.title || String(effectiveLayerId) }];
-        }
-        const baseName = info.name || item.title || service;
-        const title =
-          String(args.title || '').trim() ||
-          (endpoint === 'MapServer' && effectiveLayerId === null
-            ? baseName
-            : `${baseName}/${layerMeta?.name || layerMeta?.alias || effectiveLayerId || 'layer'}`);
-        spec = {
-          url,
-          title,
-          kind,
-          serviceName: item.id ? item.title || info.serviceUrl : info.serviceUrl,
-          ...(effectiveLayerId !== null && effectiveLayerId !== undefined ? { layerId: effectiveLayerId } : {}),
-          ...(sublayers ? { sublayers } : {}),
-          ...layerFieldMeta(layerMeta),
-        };
+      const targetList = allLayers
+        ? (info.layers || []).map((layer) => String(layer.id ?? layer.name ?? ''))
+        : requestedIds.length
+          ? requestedIds
+          : [null];
+      const targets = [...new Set(targetList)];
+      if (!targets.length) throw new Error('服务没有可加载的图层');
+      if (targets.length > 1 && info.specialKind) {
+        throw new Error(
+          '批量加载 layer_ids / all 仅支持 ArcGIS MapServer / FeatureServer；特殊服务请逐个指定 layer_id'
+        );
       }
 
-      spec.itemId = item.id || '';
-      spec.portalId = profile && serviceUrl.shouldUsePortalToken(profile, item) ? profile.id : '';
-      if (info.initialExtent && typeof info.initialExtent === 'object') {
-        spec.initialExtent = info.initialExtent;
-      }
-      if (args.zoom === false) spec.zoom = false;
+      const buildSpec = (layerRef) => {
+        const rawLayerId = parseRawLayerId(layerRef);
+        const titleOverride = targets.length <= 1 ? String(args.title || '').trim() : '';
+        let spec;
+        let layerSpatialReference = null;
+        if (info.specialKind) {
+          const kind = modeValue && modeValue !== 'auto' ? modeValue : info.specialKind;
+          const requested = rawLayerId ?? parseRawLayerId(item.layerId);
+          const layerMeta =
+            (info.layers || []).find((layer) => String(layer.id) === String(requested)) ||
+            first ||
+            null;
+          const effectiveId = requested ?? layerMeta?.id ?? null;
+          const baseName = info.name || item.title || service;
+          const title =
+            titleOverride ||
+            (info.layers?.length > 1 && layerMeta?.title
+              ? `${baseName}/${layerMeta.title}`
+              : baseName);
+          const specBase = {
+            url: info.serviceUrl,
+            title,
+            kind,
+            serviceName: item.id ? item.title || info.serviceUrl : info.serviceUrl,
+            ...(effectiveId !== null && effectiveId !== undefined
+              ? { layerId: endpoint === 'MapServer' ? Number(effectiveId) || effectiveId : effectiveId }
+              : {}),
+            ...layerFieldMeta(layerMeta),
+          };
+          if (kind === 'wmts') {
+            const activeId = effectiveId ?? layerMeta?.id ?? info.layers?.[0]?.id ?? null;
+            if (activeId !== null && activeId !== undefined) specBase.activeLayer = { id: String(activeId) };
+          } else if (kind === 'wms') {
+            const layers = requested !== undefined && layerMeta
+              ? [layerMeta]
+              : info.layers || [];
+            specBase.sublayers = layers.map((layer) => ({ name: String(layer.name || layer.id), title: layer.title || layer.name || String(layer.id) }));
+          } else if (kind === 'wfs') {
+            const featureType = layerMeta?.name || requested || info.layers?.[0]?.name || null;
+            if (featureType) specBase.featureType = featureType;
+          } else if (kind === 'ogc-feature') {
+            const collectionId = layerMeta?.id || requested || info.layers?.[0]?.id || null;
+            if (collectionId) specBase.collectionId = String(collectionId);
+          }
+          spec = specBase;
+        } else {
+          const requestedNum =
+            rawLayerId !== undefined
+              ? parseNumericLayerId(rawLayerId)
+              : item.layerId ?? serviceUrl.normalizeServiceRef(item.url || '').layerId;
+          if (Number.isNaN(requestedNum)) throw new Error('该服务只接受数字图层 id');
+          const effectiveLayerId =
+            requestedNum !== undefined && requestedNum !== null
+              ? requestedNum
+              : endpoint === 'MapServer'
+                ? null
+                : first?.id ?? null;
+          const foundMeta =
+            (info.layers || []).find((layer) => Number(layer.id) === Number(effectiveLayerId)) ||
+            null;
+          if (
+            rawLayerId !== undefined &&
+            rawLayerId !== null &&
+            rawLayerId !== '' &&
+            effectiveLayerId !== null &&
+            effectiveLayerId !== undefined &&
+            !foundMeta
+          ) {
+            throw new Error(`服务里没有 id 为 ${rawLayerId} 的图层`);
+          }
+          const layerMeta = foundMeta || first || null;
+          layerSpatialReference =
+            Number(layerMeta?.spatialReference || info.spatialReference) || null;
+          const kind = classifyKind(endpoint, effectiveLayerId, layerMeta, modeValue);
+          if (modeValue === 'feature' && layerMeta && layerMeta.canBeFeatureLayer === false) {
+            throw new Error(`图层 [${effectiveLayerId}] 不是可用 FeatureLayer 加载的要素图层`);
+          }
+          let url = buildLayerUrl(endpoint, info.serviceUrl, kind, effectiveLayerId);
+          let sublayers;
+          if (endpoint === 'MapServer' && effectiveLayerId !== null && kind === 'dynamic') {
+            url = info.serviceUrl;
+            sublayers = [{ id: effectiveLayerId, title: layerMeta?.name || layerMeta?.title || String(effectiveLayerId) }];
+          }
+          const baseName = info.name || item.title || service;
+          const title =
+            titleOverride ||
+            (endpoint === 'MapServer' && effectiveLayerId === null
+              ? baseName
+              : `${baseName}/${layerMeta?.name || layerMeta?.alias || effectiveLayerId || 'layer'}`);
+          spec = {
+            url,
+            title,
+            kind,
+            serviceName: item.id ? item.title || info.serviceUrl : info.serviceUrl,
+            ...(effectiveLayerId !== null && effectiveLayerId !== undefined ? { layerId: effectiveLayerId } : {}),
+            ...(sublayers ? { sublayers } : {}),
+            ...layerFieldMeta(layerMeta),
+          };
+        }
+        spec.itemId = item.id || '';
+        spec.portalId = profile && serviceUrl.shouldUsePortalToken(profile, item) ? profile.id : '';
+        if (info.initialExtent && typeof info.initialExtent === 'object') {
+          spec.initialExtent = info.initialExtent;
+        }
+        if (args.zoom === false) spec.zoom = false;
+        return { spec, layerSpatialReference };
+      };
+      const builds = targets.map(buildSpec);
+      const primaryBuild = builds[0];
+      const primarySpec = primaryBuild.spec;
       const state = workspace.state();
       let viewId = state.activeViewId;
       if (!viewId) throw new Error('当前没有可用视图');
       let view = workspace.getView(viewId);
       if (!view) throw new Error('当前没有可用视图');
       const isSceneService =
-        endpoint === 'SceneServer' || spec.kind === '3dtiles';
+        endpoint === 'SceneServer' || primarySpec.kind === '3dtiles';
       const isSceneView =
         view.viewType === 'global-scene' || view.viewType === 'local-scene';
       const serviceSr =
-        layerSpatialReference || Number(info.spatialReference) || null;
+        primaryBuild.layerSpatialReference || Number(info.spatialReference) || null;
       const needsVoxelLocal =
-        spec.kind === 'voxel' &&
+        primarySpec.kind === 'voxel' &&
         (view.viewType !== 'local-scene' ||
           (serviceSr && Number(view.spatialReference) !== serviceSr));
       let createdView = false;
       if (isSceneService && (!isSceneView || needsVoxelLocal)) {
         let viewType = 'global-scene';
         let sr = 3857;
-        if (spec.kind === 'voxel' || (serviceSr && ![3857, 102100, 4326, 4490].includes(serviceSr))) {
+        if (primarySpec.kind === 'voxel' || (serviceSr && ![3857, 102100, 4326, 4490].includes(serviceSr))) {
           viewType = 'local-scene';
           sr = serviceSr || 4326;
         }
@@ -1435,8 +1490,13 @@ export function apply(ctx) {
         viewId = view.id;
         createdView = true;
       }
-      const result = workspace.addLayer(viewId, spec);
-      const revision = result.view?.revision || 0;
+      const results = builds.map(({ spec }) => ({
+        spec,
+        ...workspace.addLayer(viewId, spec),
+      }));
+      const primaryResult = results[0];
+      const lastResult = results[results.length - 1];
+      const revision = lastResult.view?.revision || 0;
       const waitState = beginRuntimeMutation(workspace, viewId, revision);
       focus.notify(sessionIdOf(exec));
       const runtimeStatus = await finishRuntimeMutation(workspace, viewId, revision, {
@@ -1447,14 +1507,32 @@ export function apply(ctx) {
       const autoSceneNote = createdView
         ? `\n检测到三维场景服务，已自动创建${view.viewType === 'local-scene' ? '局部' : '全球'}三维场景「${view.title}」并切换。`
         : '';
+      const fieldNotes = results
+        .map((item) => {
+          const fields = Array.isArray(item.layer.fields) ? item.layer.fields : [];
+          if (!fields.length) return '';
+          return `- 「${item.layer.title}」字段：${fields.slice(0, 60).join(', ')}${
+            fields.length > 60 ? ' …' : ''
+          }`;
+        })
+        .filter(Boolean);
+      const layerSummary =
+        (results.length === 1
+          ? `已${primaryResult.created ? '添加' : '更新'}图层「${primaryResult.spec.title}」（${primaryResult.spec.kind}）。`
+          : `已一次加载 ${results.length} 个图层：${results
+              .map((item) => `「${item.spec.title}」`)
+              .join('、')}（${primaryResult.spec.kind}）。`) +
+        (fieldNotes.length ? `\n${fieldNotes.join('\n')}` : '');
       return {
         ok: true,
         viewId,
-        layer: result.layer,
-        created: result.created,
+        layer: primaryResult.layer,
+        layers: results.map((item) => item.layer),
+        created: results.every((item) => item.created),
+        createdCount: results.filter((item) => item.created).length,
         createdView,
-        viewType: result.view?.viewType || view.viewType,
-        view: result.view,
+        viewType: lastResult.view?.viewType || view.viewType,
+        view: lastResult.view,
         workspace: workspace.rootDir,
         viewDir: workspace.taskDir(viewId),
         runtimeStatus,
@@ -1463,7 +1541,7 @@ export function apply(ctx) {
         runtimeApplied: outcome.applied,
         message:
           appendRuntimeNote(
-            `已${result.created ? '添加' : '更新'}图层「${spec.title}」（${spec.kind}）。${autoSceneNote}`,
+            `${layerSummary}${autoSceneNote}`,
             outcome
           ) +
           '\n提示：如果用户本轮只要求加载服务/图层，到此为止即可，不要自动写 paint.js 或调用 arcgis_write_paint 配图；等用户明确要求可视化/样式/配色后再进入 Draft-first 首版流程。',

@@ -7,6 +7,7 @@ const CACHE_MAX_ENTRIES = 128;
 const { fetchWithFallback } = require('./net.cjs');
 const cache = new Map(); // 源指纹 -> { at, services }
 const featureServerCache = new Map(); // 源指纹|name -> { at, value }
+const describeCache = new Map(); // 源指纹|name|layer|url -> { at, value }
 
 // Token refresh changes the cache key suffix, so unbounded Maps would keep
 // growing for the lifetime of the host process. Keep them bounded and drop
@@ -344,7 +345,7 @@ async function serviceDocument(src, name, { serviceUrl } = {}) {
   throw new Error(lastError?.message || '没有可用图层');
 }
 
-async function describeService(source, serviceName, { layerId, serviceUrl } = {}) {
+async function describeServiceUncached(source, serviceName, { layerId, serviceUrl } = {}) {
   const src = sourceOf(source);
   const name = String(serviceName || '').trim().replace(/^\/+/, '');
   const doc = await serviceDocument(src, name, { serviceUrl });
@@ -442,6 +443,26 @@ async function describeService(source, serviceName, { layerId, serviceUrl } = {}
     detailLimit: DETAIL_LIMIT,
     layers,
   };
+}
+
+function cloneJson(value) {
+  if (value === null || value === undefined) return value;
+  return typeof structuredClone === 'function'
+    ? structuredClone(value)
+    : JSON.parse(JSON.stringify(value));
+}
+
+async function describeService(source, serviceName, options = {}) {
+  const src = sourceOf(source);
+  const name = String(serviceName || '').trim().replace(/^\/+/, '');
+  const key = `${sourceKey(src)}|${name}|${options.layerId ?? ''}|${options.serviceUrl || ''}`;
+  const hit = describeCache.get(key);
+  if (hit && Date.now() - hit.at < CACHE_TTL_MS) {
+    return cloneJson(hit.value);
+  }
+  const value = await describeServiceUncached(source, serviceName, options);
+  cacheSet(describeCache, key, { at: Date.now(), value });
+  return cloneJson(value);
 }
 
 module.exports = {

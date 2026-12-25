@@ -2,6 +2,20 @@
 
 All notable changes to `dsh-arcgis-services-viewer` are documented in this file.
 
+## 0.20.2
+
+- Reuse already-loaded layers during scene sync: `syncLayers` now fingerprints layer definitions and only loads/reloads new or changed layers, instead of tearing down and reloading every existing layer whenever one layer is added, removed or a basemap changes. This removes repeated ArcGIS metadata/feature requests and map flash when loading several sublayers one by one.
+- Add batch sublayer loading to `arcgis_add_service_to_map` / `arcgis_add_layer` via `layer_ids` (e.g. `"0,1,2"` or `"all"` for ArcGIS MapServer / FeatureServer): multiple sublayers are added in one tool call and one runtime sync, and the result message lists each layer's persisted fields so the assistant can write styles without another inspection round.
+- Update the prompt to prefer one batch load for multi-sublayer services and to skip a separate `arcgis_describe_service` call when a direct URL/Portal item is already clear enough for `arcgis_add_service_to_map`.
+- Cache `describeService` metadata per source/token/layer/URL for 60 s (bounded, cloned results) to avoid repeating the same ArcGIS REST metadata requests between describe and add calls.
+- Poll `/state` at 500 ms while the workbench is visible (3 s hidden), shortening runtime sync detection after Host mutations.
+- Extend the Electron E2E smoke test to add layers in two sync steps (`[A,B]` then `[A,B,C]`) and assert every layer's metadata is requested exactly once while the first two requests run in parallel.
+
+## 0.20.1
+
+- Expand the Electron runtime E2E smoke test (`npm run smoke:runtime`) into a regression suite covering: real `paint.js` file edit -> Vite HMR -> applied scene snapshot; PNG/JPG screenshot export; parallel multi-layer sync against a mock CORS ArcGIS FeatureServer with reversed response delays (asserts max metadata concurrency 3, scene layer order A/B/C and zoom to the last zoomable layer); non-JS asset write through the Host HTTP API -> immediate paint rerun via `reloadTargetForWrite`; and zero external network requests.
+- Move the Electron main-process harness into `scripts/smoke-electron-main.cjs` (configured via `SMOKE_*` env vars), prewarm Vite before launching Electron, and include captured stdout/stderr when the child times out.
+
 ## 0.20.0
 
 - Add full UI localization for the workbench and settings page via `src/i18n.js`: all static labels, placeholders, status messages and client-side errors now follow the DSH locale (zh/en), with basemap titles translated by id/text and Chinese kept as the fallback.

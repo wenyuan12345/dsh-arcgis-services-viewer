@@ -1,0 +1,331 @@
+// Electron main process for the runtime E2E smoke test. Driven by
+// scripts/smoke-runtime.mjs through SMOKE_* environment variables.
+const fs = require('node:fs');
+const { app, BrowserWindow, nativeImage } = require('electron');
+
+const url = process.env.SMOKE_URL;
+const origin = process.env.SMOKE_ORIGIN;
+const paintPath = process.env.SMOKE_PAINT;
+const viewId = process.env.SMOKE_VIEW_ID;
+const apiBase = process.env.SMOKE_API;
+const mockBase = process.env.SMOKE_MOCK;
+const apiPrefix = '/api/dsh-arcgis-services-viewer';
+
+const PAINT_V2 = [
+  "import SimpleRenderer from '@arcgis/core/renderers/SimpleRenderer.js';",
+  'export function paint(ctx) {',
+  '  const scene = ctx.scene();',
+  '  if (!scene || scene.mode !== "map" || !Array.isArray(scene.layers)) throw new Error("bad ctx.scene");',
+  '  const renderer = new SimpleRenderer({ symbol: { type: "simple-marker", color: [0, 128, 255, 0.5] } });',
+  '  ctx.log("smoke paint log hmr");',
+  '  window.__paintRuns = (window.__paintRuns || 0) + 1;',
+  '  window.__paintSmoke = { rendererType: renderer.type, sceneMode: scene.mode, version: 2, runs: window.__paintRuns };',
+  '  return () => {};',
+  '}',
+].join('\n');
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function runScenario(win) {
+  const run = (code) => win.webContents.executeJavaScript(code, true);
+  const waitFor = async (label, expression, timeoutMs = 20000) => {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      let ok = false;
+      try {
+        ok = Boolean(await run(`Boolean((${expression}))`));
+      } catch {
+        ok = false;
+      }
+      if (ok) return;
+      if (Date.now() > deadline) throw new Error(`Timed out waiting for ${label}`);
+      await sleep(150);
+    }
+  };
+
+  await run(`(() => {
+    window.__smokeEvents = window.__smokeEvents || [];
+    if (!window.__smokeListener) {
+      window.__smokeListener = true;
+      window.addEventListener('geoview:scene', (event) => window.__smokeEvents.push(event.detail));
+    }
+    window.__smokeCall = (cmd, args, timeoutMs) => new Promise((resolve) => {
+      const id = 'smoke-' + cmd + '-' + Math.random().toString(36).slice(2);
+      const onEvent = (event) => {
+        const msg = event.detail;
+        if (!msg || msg.type !== 'cmd-reply' || msg.id !== id) return;
+        window.removeEventListener('geoview:scene', onEvent);
+        resolve(msg);
+      };
+      window.addEventListener('geoview:scene', onEvent);
+      window.postMessage({ source: 'dsh-arcgis-shell', type: 'cmd', id, cmd, args }, '*');
+      setTimeout(() => {
+        window.removeEventListener('geoview:scene', onEvent);
+        resolve({ timeout: true, error: 'command timeout' });
+      }, timeoutMs || 60000);
+    });
+    return true;
+  })()`);
+
+  await waitFor(
+    'initial paint ready',
+    `window.__paintSmoke && window.__scene && window.__scene.view && window.__scene.view.ready`,
+    45000
+  );
+  await waitFor(
+    'saved extent restored',
+    `(() => {
+      const e = window.__scene && window.__scene.view && window.__scene.view.extent;
+      return Boolean(e && Math.abs(e.ymin - 4000000) < 5000 && Math.abs(e.ymax - 5000000) < 5000);
+    })()`,
+    15000
+  );
+  const initial = await run(`(() => {
+    const view = window.__scene && window.__scene.view;
+    return {
+      ready: Boolean(view && view.ready),
+      extent: view && view.extent ? view.extent.toJSON() : null,
+      paintSmoke: window.__paintSmoke || null,
+    };
+  })()`);
+
+  // 1) Real file change -> Vite HMR -> paint re-applied with scene snapshot.
+  fs.writeFileSync(paintPath, PAINT_V2, 'utf8');
+  await waitFor(
+    'paint HMR v2',
+    `window.__paintSmoke && window.__paintSmoke.version === 2 && window.__paintSmoke.runs >= 2`,
+    30000
+  );
+  await waitFor(
+    'HMR applied event',
+    `window.__smokeEvents.some((e) => e && e.type === 'applied' && e.scene)`,
+    15000
+  );
+  const hmr = await run(`(() => {
+    const applied = [...window.__smokeEvents].reverse().find((e) => e && e.type === 'applied' && e.scene) || null;
+    return {
+      version: (window.__paintSmoke && window.__paintSmoke.version) || 0,
+      rendererType: (window.__paintSmoke && window.__paintSmoke.rendererType) || null,
+      runs: (window.__paintSmoke && window.__paintSmoke.runs) || 0,
+      appliedScene: applied ? applied.scene : null,
+    };
+  })()`);
+
+  // 2) Quick export screenshots (PNG + JPG) through the runtime command channel.
+  const screenshot = await run(`(async () => {
+    const call = (cmd, args) => new Promise((resolve) => {
+      const id = 'smoke-' + cmd + '-' + Math.random().toString(36).slice(2);
+      const onEvent = (event) => {
+        const msg = event.detail;
+        if (!msg || msg.type !== 'cmd-reply' || msg.id !== id) return;
+        window.removeEventListener('geoview:scene', onEvent);
+        resolve(msg);
+      };
+      window.addEventListener('geoview:scene', onEvent);
+      window.postMessage({ source: 'dsh-arcgis-shell', type: 'cmd', id, cmd, args }, '*');
+      setTimeout(() => {
+        window.removeEventListener('geoview:scene', onEvent);
+        resolve({ timeout: true });
+      }, 30000);
+    });
+    const png = await call('takeScreenshot', { format: 'png' });
+    const jpg = await call('takeScreenshot', { format: 'jpg', quality: 0.9 });
+    return {
+      pngOk: Boolean(png.ok),
+      pngFormat: png.data?.format || null,
+      pngBackground: png.data?.background || null,
+      pngDataUrl: png.data?.dataUrl || '',
+      pngError: png.error || null,
+      jpgOk: Boolean(jpg.ok),
+      jpgFormat: jpg.data?.format || null,
+      jpgPrefix: String(jpg.data?.dataUrl || '').slice(0, 24),
+      jpgError: jpg.error || null,
+    };
+  })()`);
+  const pngImage = screenshot.pngDataUrl
+    ? nativeImage.createFromDataURL(screenshot.pngDataUrl)
+    : null;
+  if (pngImage) {
+    const bitmap = pngImage.toBitmap();
+    screenshot.pngSize = pngImage.getSize();
+    screenshot.pngFirstPixel = [bitmap[0], bitmap[1], bitmap[2], bitmap[3]];
+  }
+  delete screenshot.pngDataUrl;
+
+  // 3) Parallel multi-layer sync: delayed metadata responses finish in reverse
+  // order, yet map order must follow the scene and the view zooms to the last
+  // zoomable layer.
+  const layerSpecs = [0, 1, 2].map((index) => ({
+    key: `smoke-layer-${index}`,
+    id: `smoke-layer-${index}`,
+    title: `Layer ${'ABC'[index]}`,
+    url: `${mockBase}/arcgis/rest/services/Points/FeatureServer/${index}`,
+    kind: 'feature',
+    visible: true,
+    zoom: true,
+    ...(index === 2
+      ? {
+          initialExtent: {
+            xmin: 20000000,
+            ymin: 2000000,
+            xmax: 21000000,
+            ymax: 3000000,
+            spatialReference: { wkid: 3857 },
+          },
+        }
+      : {}),
+  }));
+  // First sync two layers together (parallel metadata fetch); then add the
+  // third layer in a later sync and verify the first two are reused.
+  const firstReply = await run(
+    `window.__smokeCall('syncView', ${JSON.stringify({
+      view: { basemap: null, layers: layerSpecs.slice(0, 2) },
+      forceBasemap: false,
+    })}, 60000)`
+  );
+  await waitFor(
+    'first two layers A,B',
+    `(() => {
+      const list = window.__scene && window.__scene.map ? window.__scene.map.layers.toArray() : [];
+      return list.length === 2 && list[0].title === 'Layer A' && list[1].title === 'Layer B';
+    })()`,
+    15000
+  );
+  const syncReply = await run(
+    `window.__smokeCall('syncView', ${JSON.stringify({
+      view: { basemap: null, layers: layerSpecs },
+      forceBasemap: false,
+    })}, 60000)`
+  );
+
+  await waitFor(
+    'layer order A,B,C',
+    `(() => {
+      const list = window.__scene && window.__scene.map ? window.__scene.map.layers.toArray() : [];
+      return list.length === 3 && list[0].title === 'Layer A' && list[1].title === 'Layer B' && list[2].title === 'Layer C';
+    })()`,
+    15000
+  );
+  await waitFor(
+    'zoom to last layer C',
+    `(() => {
+      const e = window.__scene && window.__scene.view && window.__scene.view.extent;
+      if (!e) return false;
+      const cx = (e.xmin + e.xmax) / 2;
+      const cy = (e.ymin + e.ymax) / 2;
+      return Math.abs(cx - 20500000) < 100000 && Math.abs(cy - 2500000) < 100000;
+    })()`,
+    20000
+  );
+  const layersState = await run(`(() => {
+    const list = window.__scene.map.layers.toArray().map((layer) => ({
+      title: layer.title,
+      loaded: Boolean(layer.loaded),
+      type: layer.type,
+    }));
+    const e = window.__scene.view.extent;
+    return {
+      order: list.map((layer) => layer.title),
+      layers: list,
+      center: e ? { x: (e.xmin + e.xmax) / 2, y: (e.ymin + e.ymax) / 2 } : null,
+    };
+  })()`);
+
+  // 4) Non-JS asset write through the Host API must trigger an immediate paint
+  // reapply via the paint.js HMR boundary (reloadTargetForWrite).
+  const before = await run(`({
+    runs: window.__paintRuns || 0,
+    applied: window.__smokeEvents.filter((e) => e && e.type === 'applied').length,
+  })`);
+  const putRes = await fetch(
+    `${apiBase}${apiPrefix}/views/${encodeURIComponent(viewId)}/files`,
+    {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ path: 'assets/smoke-note.txt', content: 'asset refresh' }),
+    }
+  );
+  const putJson = await putRes.json().catch(() => ({}));
+  await waitFor(
+    'asset-triggered paint rerun',
+    `(window.__paintRuns || 0) > ${before.runs}`,
+    20000
+  );
+  await waitFor(
+    'asset-triggered applied event',
+    `window.__smokeEvents.filter((e) => e && e.type === 'applied').length > ${before.applied}`,
+    10000
+  );
+  const after = await run(`({
+    runs: window.__paintRuns || 0,
+    applied: window.__smokeEvents.filter((e) => e && e.type === 'applied').length,
+  })`);
+  const assetRefresh = {
+    ok: Boolean(putJson.ok),
+    status: putRes.status,
+    runsBefore: before.runs,
+    runsAfter: after.runs,
+    appliedBefore: before.applied,
+    appliedAfter: after.applied,
+  };
+
+  return {
+    ready: initial.ready,
+    extent: initial.extent,
+    paintSmoke: initial.paintSmoke,
+    hmr,
+    screenshot,
+    layers: {
+      replyOk: Boolean(firstReply.ok && syncReply.ok),
+      replyError: firstReply.error || syncReply.error || null,
+      order: layersState.order,
+      layers: layersState.layers,
+      center: layersState.center,
+    },
+    assetRefresh,
+  };
+}
+
+app.whenReady().then(() => {
+  const win = new BrowserWindow({
+    show: false,
+    width: 1000,
+    height: 700,
+    webPreferences: { backgroundThrottling: false },
+  });
+  const external = [];
+  const localRequests = [];
+  win.webContents.session.webRequest.onCompleted({ urls: ['*://*/*'] }, (details) => {
+    const target = details.url || '';
+    if (
+      target.startsWith(`${origin}/`) ||
+      target.startsWith(`${apiBase}/`) ||
+      target.startsWith(`${mockBase}/`)
+    ) {
+      localRequests.push(target);
+    } else {
+      external.push(target);
+    }
+  });
+  let runSeq = 0;
+  win.webContents.on('did-finish-load', async () => {
+    const seq = ++runSeq;
+    await sleep(1600);
+    if (seq !== runSeq) return;
+    try {
+      const out = await runScenario(win);
+      out.localRequestCount = localRequests.length;
+      out.externalRequests = external.slice(0, 5);
+      console.log('SMOKE_RESULT=' + JSON.stringify(out));
+    } catch (err) {
+      console.log('SMOKE_ERROR=' + JSON.stringify({ message: err && err.message ? err.message : String(err) }));
+    } finally {
+      if (seq === runSeq) app.quit();
+    }
+  });
+  win.loadURL(url);
+  setTimeout(() => {
+    console.error('SMOKE_TIMEOUT');
+    app.quit();
+  }, 90000);
+});

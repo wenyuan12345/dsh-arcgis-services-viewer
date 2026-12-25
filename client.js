@@ -2124,7 +2124,7 @@ ${item.stack}` : ""}`
         } catch (err) {
           if (alive) setError(err?.message || String(err));
         } finally {
-          if (alive) timer = setTimeout(load, document.hidden ? 3e3 : 1e3);
+          if (alive) timer = setTimeout(load, document.hidden ? 3e3 : 500);
         }
       };
       load();

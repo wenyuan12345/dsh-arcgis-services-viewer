@@ -213,6 +213,7 @@ const map = READONLY_PORTAL_ITEM
 // 注意：上面的 WebMap / WebScene 都是 ArcGIS 的 Map 子类；
 // key → layer 的索引要用原生 Map
 const layerKeys = new globalThis.Map();
+const layerSpecs = new globalThis.Map();
 
 let view;
 if (MODE === 'map') {
@@ -1439,8 +1440,23 @@ async function zoomToLayerExtent(layer, mode, initialExtent) {
   }
 }
 
-async function addLayer(
-  {
+function layerSpecFingerprint(spec = {}) {
+  return JSON.stringify({
+    url: String(spec.url || '').replace(/\/+$/, ''),
+    title: String(spec.title || ''),
+    kind: String(spec.kind || 'auto'),
+    layerId: spec.layerId ?? null,
+    sublayers: spec.sublayers ?? null,
+    collectionId: spec.collectionId ?? null,
+    activeLayer: spec.activeLayer ?? null,
+    featureType: spec.featureType ?? null,
+    outFields: spec.outFields ?? null,
+    token: spec.token ?? '',
+  });
+}
+
+async function addLayer(spec = {}, { reapply = true } = {}) {
+  const {
     url,
     title,
     kind = 'auto',
@@ -1455,9 +1471,7 @@ async function addLayer(
     id,
     key,
     timeoutMs,
-  } = {},
-  { reapply = true } = {}
-) {
+  } = spec;
   if (READONLY_PORTAL_ITEM) throw new Error('只读 Portal 视图不能修改图层');
   if (!url) throw new Error('缺少服务地址');
   const layerLoadTimeoutMs =
@@ -1475,6 +1489,7 @@ async function addLayer(
       /* 已经不在 map 上就继续 */
     }
     layerKeys.delete(key);
+    layerSpecs.delete(key);
   }
 
   // 去重：同一个服务/子图层不要叠两份。FeatureLayer 的 url 会被 SDK 归一到
@@ -1678,7 +1693,10 @@ async function addLayer(
   }
 
   map.add(layer);
-  if (key) layerKeys.set(key, layer);
+  if (key) {
+    layerKeys.set(key, layer);
+    layerSpecs.set(key, layerSpecFingerprint(spec));
+  }
   reportLayerMetadata({ id, key, url, title, kind: mode }, layer).catch(() => {});
 
   if (zoom) zoomToLayerExtent(layer, mode, initialExtent).catch(() => {});
@@ -1717,12 +1735,22 @@ function removeLayer({ key, url, title } = {}) {
   }
   if (layer) {
     map.remove(layer);
-    if (key && layerKeys.get(key) === layer) layerKeys.delete(key);
+    if (key && layerKeys.get(key) === layer) {
+      layerKeys.delete(key);
+      layerSpecs.delete(key);
+    } else {
+      for (const [layerKey, mapped] of layerKeys) {
+        if (mapped !== layer) continue;
+        layerKeys.delete(layerKey);
+        layerSpecs.delete(layerKey);
+      }
+    }
   }
   return getState();
 }
 
-// 按 scene.json 对账：scene 里没有的图层移除，存在的图层整层重建。
+// 按 scene.json 对账：移除 scene 里没有的图层，新增或定义变化的图层才重建，
+// 已加载且定义未变的图层原地复用（不再每加一个图层就重载全部旧图层）。
 const LAYER_SYNC_CONCURRENCY = 4;
 
 async function syncLayers({ layers = [] } = {}) {
@@ -1733,30 +1761,60 @@ async function syncLayers({ layers = [] } = {}) {
       spec.key || `url:${String(spec.url).replace(/\/+$/, '')}`;
     desired.push({ ...spec, key });
   }
-  const desiredKeys = new Set(desired.map((item) => item.key));
+  const desiredByKey = new Map(desired.map((item) => [item.key, item]));
   const keyByLayer = new Map();
   for (const [key, layer] of layerKeys.entries()) keyByLayer.set(layer, key);
 
+  const reusedKeys = new Set();
   for (const layer of map.layers.toArray()) {
     const key = keyByLayer.get(layer);
-    if (key && desiredKeys.has(key)) continue;
+    const spec = key ? desiredByKey.get(key) : null;
+    if (
+      spec &&
+      key &&
+      layerKeys.get(key) === layer &&
+      layer.loaded === true &&
+      layerSpecs.get(key) === layerSpecFingerprint(spec)
+    ) {
+      reusedKeys.add(key);
+      continue;
+    }
     try {
       map.remove(layer);
     } catch {
       /* 已不在 map 上 */
     }
-    if (key) layerKeys.delete(key);
+    if (key && layerKeys.get(key) === layer) {
+      layerKeys.delete(key);
+      layerSpecs.delete(key);
+    }
+  }
+
+  const toLoad = [];
+  for (const spec of desired) {
+    if (reusedKeys.has(spec.key)) continue;
+    const stale = layerKeys.get(spec.key);
+    if (stale) {
+      try {
+        map.remove(stale);
+      } catch {
+        /* 已不在 map 上 */
+      }
+      layerKeys.delete(spec.key);
+      layerSpecs.delete(spec.key);
+    }
+    toLoad.push(spec);
   }
 
   // 图层加载是网络瓶颈：受限并发加载，全部完成后再按 scene.json 顺序重排，
   // 并只对最后一个需要定位的图层执行一次缩放，避免并发 goTo 互相覆盖。
-  const errors = new Array(desired.length).fill('');
+  const errors = new Array(toLoad.length).fill('');
   let nextIndex = 0;
   const worker = async () => {
-    while (nextIndex < desired.length) {
+    while (nextIndex < toLoad.length) {
       const index = nextIndex;
       nextIndex += 1;
-      const spec = desired[index];
+      const spec = toLoad[index];
       try {
         await addLayer({ ...spec, zoom: false }, { reapply: false });
       } catch (err) {
@@ -1765,7 +1823,7 @@ async function syncLayers({ layers = [] } = {}) {
     }
   };
   await Promise.all(
-    Array.from({ length: Math.min(LAYER_SYNC_CONCURRENCY, desired.length) }, () => worker())
+    Array.from({ length: Math.min(LAYER_SYNC_CONCURRENCY, toLoad.length) }, () => worker())
   );
 
   if (desired.length && typeof map.reorder === 'function') {
@@ -1782,13 +1840,15 @@ async function syncLayers({ layers = [] } = {}) {
       }
     }
   }
-  for (let index = desired.length - 1; index >= 0; index -= 1) {
-    const spec = desired[index];
-    if (spec.zoom === false) continue;
-    const layer = layerKeys.get(spec.key);
-    if (!layer) continue;
-    zoomToLayerExtent(layer, layerKind(layer), spec.initialExtent).catch(() => {});
-    break;
+  if (toLoad.length > 0) {
+    for (let index = desired.length - 1; index >= 0; index -= 1) {
+      const spec = desired[index];
+      if (spec.zoom === false) continue;
+      const layer = layerKeys.get(spec.key);
+      if (!layer) continue;
+      zoomToLayerExtent(layer, layerKind(layer), spec.initialExtent).catch(() => {});
+      break;
+    }
   }
 
   await applyNow(activeModule);
