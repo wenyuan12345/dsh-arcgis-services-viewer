@@ -190,12 +190,78 @@ async function hasFeatureServer(source, serviceName) {
 
 const DETAIL_LIMIT = 12;
 const FIELD_LIMIT = 200;
+const DOMAIN_CODE_LIMIT = 40;
+
+function summarizeDomain(domain) {
+  if (!domain || typeof domain !== 'object') return null;
+  if (Array.isArray(domain.codedValues) && domain.codedValues.length) {
+    return {
+      type: 'codedValue',
+      codedValues: domain.codedValues.slice(0, DOMAIN_CODE_LIMIT).map((entry) => ({
+        name: String(entry?.name ?? entry?.code ?? ''),
+        code: entry?.code ?? entry?.name ?? '',
+      })),
+      ...(domain.codedValues.length > DOMAIN_CODE_LIMIT ? { truncated: true } : {}),
+    };
+  }
+  if (Array.isArray(domain.range) && domain.range.length >= 2) {
+    const min = Number(domain.range[0]);
+    const max = Number(domain.range[1]);
+    if (Number.isFinite(min) && Number.isFinite(max)) {
+      return { type: 'range', range: [min, max] };
+    }
+  }
+  return null;
+}
+
+function summarizeField(field) {
+  const out = {
+    name: field.name,
+    type: field.type,
+    alias: field.alias || '',
+  };
+  const domain = summarizeDomain(field.domain);
+  if (domain) out.domain = domain;
+  return out;
+}
+
+function summarizeRenderer(renderer) {
+  if (!renderer || typeof renderer !== 'object') return null;
+  const out = { type: renderer.type || null };
+  for (const key of [
+    'field',
+    'field2',
+    'field3',
+    'normalizationField',
+    'classificationMethod',
+    'valueExpression',
+  ]) {
+    if (typeof renderer[key] === 'string' && renderer[key].trim()) {
+      out[key] = renderer[key];
+    }
+  }
+  const classCount =
+    renderer.uniqueValueInfos?.length ?? renderer.classBreakInfos?.length ?? null;
+  if (Number.isFinite(Number(classCount)) && Number(classCount) > 0) {
+    out.classCount = Number(classCount);
+  }
+  return out;
+}
 
 function normalizeLayer(d) {
-  const fields = (d.fields || []).map((f) => f.name);
+  const rawFields = Array.isArray(d.fields) ? d.fields : [];
+  const fields = rawFields.map((f) => f.name);
   // MapServer 的子图层 JSON 里没有 objectIdField 这个键（只有 FeatureServer 有），
   // 得自己从字段类型里找 esriFieldTypeOID；没有它就不能建 FeatureLayer。
-  const oidField = d.objectIdField || (d.fields || []).find((f) => f.type === 'esriFieldTypeOID')?.name || null;
+  const oidField = d.objectIdField || rawFields.find((f) => f.type === 'esriFieldTypeOID')?.name || null;
+  const renderer = summarizeRenderer(d.drawingInfo?.renderer);
+  const subtypes = Array.isArray(d.types)
+    ? d.types.slice(0, 40).map((entry) => ({
+        code: entry?.code ?? entry?.id ?? null,
+        name: entry?.name || '',
+      }))
+    : [];
+  const fullExtent = extentInfo(d.fullExtent || d.extent);
   return {
     id: d.id,
     name: d.name || d.alias || d.description || String(d.id),
@@ -204,8 +270,15 @@ function normalizeLayer(d) {
     layerType: d.layerType || null,
     subtypeField: d.subtypeField || null,
     subtypeCount: Array.isArray(d.types) ? d.types.length : 0,
+    ...(subtypes.length ? { subtypes } : {}),
     geometryType: d.geometryType || null,
     spatialReference: d.spatialReference?.latestWkid ?? d.spatialReference?.wkid ?? null,
+    ...(d.displayField ? { displayField: String(d.displayField) } : {}),
+    ...(d.definitionExpression ? { definitionExpression: String(d.definitionExpression) } : {}),
+    ...(fullExtent ? { fullExtent } : {}),
+    ...(d.defaultVisibility !== undefined
+      ? { defaultVisibility: d.defaultVisibility !== false }
+      : {}),
     ...(Array.isArray(d.variables) && d.variables.length
       ? {
           variables: d.variables.slice(0, 24).map((v) => ({
@@ -227,10 +300,13 @@ function normalizeLayer(d) {
       : d.capabilities || '',
     objectIdField: oidField,
     supportsAdvancedQueries: Boolean(d.supportsAdvancedQueries),
+    supportsStatistics: Boolean(d.supportsStatistics),
+    hasAttachments: Boolean(d.hasAttachments),
     fieldCount: fields.length,
     fields: fields.slice(0, FIELD_LIMIT),
-    fieldTypes: (d.fields || []).slice(0, FIELD_LIMIT).map((f) => ({ name: f.name, type: f.type, alias: f.alias })),
+    fieldTypes: rawFields.slice(0, FIELD_LIMIT).map(summarizeField),
     rendererType: d.drawingInfo?.renderer?.type || null,
+    ...(renderer ? { defaultRenderer: renderer } : {}),
     hasLabels: Boolean(d.drawingInfo?.labelingInfo?.length),
     // 只有要素图层且有序号字段才能建成 FeatureLayer 做客户端渲染
     canBeFeatureLayer: d.type === 'Feature Layer' && Boolean(oidField),
@@ -247,8 +323,10 @@ function basicLayer(l) {
     layerType: l.layerType || null,
     subtypeField: l.subtypeField || null,
     subtypeCount: Array.isArray(l.subtypes) ? l.subtypes.length : 0,
+    ...(l.displayField ? { displayField: String(l.displayField) } : {}),
     geometryType: l.geometryType || null,
     spatialReference: l.spatialReference?.latestWkid ?? l.spatialReference?.wkid ?? null,
+    ...(extentInfo(l.fullExtent || l.extent) ? { fullExtent: extentInfo(l.fullExtent || l.extent) } : {}),
     ...(Array.isArray(l.variables) && l.variables.length
       ? {
           variables: l.variables.slice(0, 24).map((v) => ({
@@ -351,6 +429,8 @@ async function describeServiceUncached(source, serviceName, { layerId, serviceUr
   const doc = await serviceDocument(src, name, { serviceUrl });
   const { endpoint, data, layers: rawLayers } = doc;
   const base = doc.base || `${src.url}/rest/services/${name}/${endpoint}`;
+  const selectedOnly =
+    layerId !== undefined && layerId !== null && String(layerId).trim() !== '';
 
   let layers = [];
   let detailsOmitted = false;
@@ -384,7 +464,7 @@ async function describeServiceUncached(source, serviceName, { layerId, serviceUr
     throw lastError || new Error(`无法读取图层 ${id}`);
   };
 
-  if (layerId !== undefined && layerId !== null && layerId !== '') {
+  if (selectedOnly) {
     const id = Number(layerId);
     const target = rawLayers.find((l) => l.id === id);
     if (!target) throw new Error(`服务 ${name} 里没有 id 为 ${id} 的图层`);
@@ -438,9 +518,29 @@ async function describeServiceUncached(source, serviceName, { layerId, serviceUr
     supportsQuery: capabilities.split(',').includes('Query'),
     maxRecordCount: data.maxRecordCount ?? null,
     hasFeatureServer: hasFs,
-    layerCount: layers.length,
+    // layerId 筛选时 layers 只包含目标子图层，服务总图层数仍以原始清单为准。
+    layerCount: rawLayers.length,
     detailsOmitted,
     detailLimit: DETAIL_LIMIT,
+    ...(selectedOnly
+      ? {
+          serviceLayers: rawLayers.slice(0, 60).map((raw) => {
+            const detail = layers.find((item) => String(item.id) === String(raw.id));
+            if (!detail) return basicLayer(raw);
+            return {
+              ...basicLayer(raw),
+              name: detail.name || raw.name || String(raw.id),
+              alias: detail.alias || '',
+              type: detail.type || null,
+              layerType: detail.layerType || null,
+              geometryType: detail.geometryType || null,
+              spatialReference: detail.spatialReference ?? null,
+              fieldCount: detail.fieldCount,
+              canBeFeatureLayer: detail.canBeFeatureLayer,
+            };
+          }),
+        }
+      : {}),
     layers,
   };
 }

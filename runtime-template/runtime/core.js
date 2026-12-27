@@ -2,10 +2,7 @@
 // 职责：地图初始化、命令通道、用户代码宿主、HMR 接收、场景回读。
 import esriConfig from '@arcgis/core/config.js';
 import WebMap from '@arcgis/core/WebMap.js';
-import WebScene from '@arcgis/core/WebScene.js';
-import Basemap from '@arcgis/core/Basemap.js';
-import Ground from '@arcgis/core/Ground.js';
-import ElevationLayer from '@arcgis/core/layers/ElevationLayer.js';
+import MapView from '@arcgis/core/views/MapView.js';
 import IdentityManager from '@arcgis/core/identity/IdentityManager.js';
 import Extent from '@arcgis/core/geometry/Extent.js';
 
@@ -13,6 +10,47 @@ import * as userModule from '../src/paint.js';
 import { createPortalAuthManager } from './portal-auth.js';
 import { createCommandGate } from './command-gate.js';
 import { LAYER_KIND_CLASS_NAMES, LAYER_KINDS } from './layer-kinds.js';
+import {
+  buildCategoricalPatch,
+  buildChoroplethPatch,
+  buildLabelingInfo,
+  cssColor,
+  geometryTypeOf,
+  overlayPositionStyle,
+  parseColor,
+} from './style-helpers.js';
+
+const BOOT_MARKS = {};
+function markBoot(name) {
+  if (!(name in BOOT_MARKS)) BOOT_MARKS[name] = Math.round(performance.now());
+}
+markBoot('coreEval');
+let bootLoadingDismissed = false;
+let bootLoadingScheduled = false;
+function setBootLoadingText(text) {
+  const node = document.getElementById('mapLoadingText');
+  if (node && text) node.textContent = text;
+}
+function hideBootLoading() {
+  if (bootLoadingDismissed) return;
+  bootLoadingDismissed = true;
+  const node = document.getElementById('mapLoading');
+  if (!node) return;
+  node.classList.add('is-hidden');
+  setTimeout(() => node.remove(), 260);
+}
+function scheduleHideBootLoading() {
+  if (bootLoadingDismissed || bootLoadingScheduled) return;
+  bootLoadingScheduled = true;
+  Promise.resolve()
+    .then(() => whenNotUpdating(500))
+    .catch(() => {})
+    .then(() => {
+      const finish = () => requestAnimationFrame(() => requestAnimationFrame(hideBootLoading));
+      if (typeof requestAnimationFrame === 'function') finish();
+      else setTimeout(hideBootLoading, 80);
+    });
+}
 
 // 导出单页时由页面注入 __GEOVIEW_EXPORT__，不依赖工作空间文件和外层窗口。
 const EXPORT = globalThis.__GEOVIEW_EXPORT__ || null;
@@ -27,13 +65,40 @@ const COMMAND_GATE = createCommandGate({
   selfWindow: window,
   parentWindow: window.parent,
 });
+// Host workspace layer ids are stable across runtime reloads; ArcGIS SDK
+// generates its own layer ids, so keep the mapping explicitly.
+const workspaceLayerIds = new WeakMap();
 
 // 用什么拿什么：视图类和图层类都按实际需要动态加载。
 // 静态的 import() 说明符能让 Vite 预构建扫描到，不会在第一次使用时触发重载。
-const VIEW_LOADERS = {
-  map: () => import('@arcgis/core/views/MapView.js'),
-  scene: () => import('@arcgis/core/views/SceneView.js'),
-};
+const SCENE_VIEW_LOADER = () => import('@arcgis/core/views/SceneView.js');
+const WEB_SCENE_LOADER = () => import('@arcgis/core/WebScene.js');
+
+let basemapClassPromise = null;
+function loadBasemapClass() {
+  if (!basemapClassPromise) {
+    basemapClassPromise = import('@arcgis/core/Basemap.js').then((mod) => mod.default);
+  }
+  return basemapClassPromise;
+}
+
+let groundClassPromise = null;
+function loadGroundClass() {
+  if (!groundClassPromise) {
+    groundClassPromise = import('@arcgis/core/Ground.js').then((mod) => mod.default);
+  }
+  return groundClassPromise;
+}
+
+let elevationLayerClassPromise = null;
+function loadElevationLayerClass() {
+  if (!elevationLayerClassPromise) {
+    elevationLayerClassPromise = import('@arcgis/core/layers/ElevationLayer.js').then(
+      (mod) => mod.default
+    );
+  }
+  return elevationLayerClassPromise;
+}
 
 const LAYER_LOADERS = {
   feature: () => import('@arcgis/core/layers/FeatureLayer.js'),
@@ -84,7 +149,33 @@ const TASK_SR = (() => {
   return Number.isFinite(value) && value > 0 ? value : null;
 })();
 
-const ViewClass = (await (MODE === 'map' ? VIEW_LOADERS.map() : VIEW_LOADERS.scene())).default;
+// 2D map is the dominant path: keep WebMap + MapView in the static module graph
+// so the browser starts fetching them in parallel with core.js. Only the 3D
+// SceneView / WebScene stack stays behind a lazy boundary.
+const ViewClassModulePromise =
+  MODE === 'map' ? Promise.resolve({ default: MapView }) : SCENE_VIEW_LOADER();
+const MapClassModulePromise =
+  MODE === 'map' ? Promise.resolve({ default: WebMap }) : WEB_SCENE_LOADER();
+const INITIAL_SCENE_PROMISE = globalThis.__GEOVIEW_EXPORT_BUILD__
+  ? Promise.resolve(EXPORT?.scene || null)
+  : fetch('scene.json')
+      .then((res) => (res.ok ? res.json() : null))
+      .catch(() => null);
+const VIEWER_CONFIG_PROMISE = globalThis.__GEOVIEW_EXPORT_BUILD__
+  ? Promise.resolve(EXPORT?.viewerConfig || null)
+  : fetch('/viewer-config.json')
+      .then((res) => (res.ok ? res.json() : null))
+      .catch(() => null);
+const PORTAL_AUTH_PROMISE = globalThis.__GEOVIEW_EXPORT_BUILD__
+  ? Promise.resolve(null)
+  : fetch('/portal.json', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .catch(() => null);
+const PORTAL_SNAPSHOT_PROMISE = globalThis.__GEOVIEW_EXPORT_BUILD__
+  ? Promise.resolve(EXPORT?.portalItem || null)
+  : fetch('portal-item.json')
+      .then((res) => (res.ok ? res.json() : null))
+      .catch(() => null);
 
 const INITIAL_EXTENTS = {
   4326: {
@@ -134,21 +225,28 @@ const GLOBAL_CAMERA = {
   tilt: 45,
 };
 
+const [
+  viewClassModule,
+  mapClassModule,
+  INITIAL_SCENE,
+  VIEWER_CONFIG,
+  PORTAL_AUTH,
+  PORTAL_SNAPSHOT,
+] = await Promise.all([
+  ViewClassModulePromise,
+  MapClassModulePromise,
+  INITIAL_SCENE_PROMISE,
+  VIEWER_CONFIG_PROMISE,
+  PORTAL_AUTH_PROMISE,
+  PORTAL_SNAPSHOT_PROMISE,
+]);
+const ViewClass = viewClassModule.default;
+const MapClass = mapClassModule.default;
+markBoot('modulesAndConfigsLoaded');
+setBootLoadingText('正在初始化地图…');
+
 // 3D 场景在创建 SceneView 前就要有底图，否则 SceneView 可能一直等空间参考。
 // scene.json 由主进程在创建视图时写入默认底图；Agent 后续切换会更新同一字段。
-const INITIAL_SCENE = globalThis.__GEOVIEW_EXPORT_BUILD__
-  ? EXPORT?.scene || null
-  : await fetch('scene.json')
-      .then((res) => (res.ok ? res.json() : null))
-      .catch(() => null);
-
-// 服务查看器全局配置：天地图浏览器端 Token 等，由主进程通过本地接口提供。
-// 导出页面没有本地服务，改从内联 payload 读取；缺省回退到内置 Token。
-const VIEWER_CONFIG = globalThis.__GEOVIEW_EXPORT_BUILD__
-  ? EXPORT?.viewerConfig || null
-  : await fetch('/viewer-config.json')
-      .then((res) => (res.ok ? res.json() : null))
-      .catch(() => null);
 
 // 3D 场景图层通常带 Portal item，SDK 会额外读取门户项目；把活动 Portal 的
 // token 注入到同源请求，避免在 iframe 里弹登录框，也让 3D 服务请求带认证。
@@ -172,12 +270,8 @@ async function refreshPortalAuth() {
   }
 }
 
-const PORTAL_AUTH = globalThis.__GEOVIEW_EXPORT_BUILD__
-  ? null
-  : await fetch('/portal.json', { cache: 'no-store' })
-      .then((res) => (res.ok ? res.json() : null))
-      .catch(() => null);
 applyPortalAuth(PORTAL_AUTH);
+markBoot('portalAuthLoaded');
 
 // 导出页面只带门户地址，不带 token；这样私有图层会向正确的 Portal 请求登录，
 // 而不是弹到默认的 www.arcgis.com。
@@ -189,31 +283,35 @@ if (EXPORT?.portalUrl) {
   }
 }
 
-const INITIAL_BASEMAP = INITIAL_SCENE?.basemap
-  ? await portalBasemapFrom(INITIAL_SCENE.basemap)
-  : null;
+const INITIAL_BASEMAP_DEF = INITIAL_SCENE?.basemap || null;
+const INITIAL_BASEMAP =
+  INITIAL_BASEMAP_DEF && Array.isArray(INITIAL_BASEMAP_DEF.baseMapLayers) &&
+  INITIAL_BASEMAP_DEF.baseMapLayers.length
+    ? await portalBasemapFrom(INITIAL_BASEMAP_DEF)
+    : null;
 const INITIAL_BASEMAP_SR = Number(INITIAL_SCENE?.basemap?.spatialReference) || null;
+markBoot('initialBasemapReady');
 
 // 只读 Portal 条目：主进程把 item data 写成 portal-item.json，运行时直接按
 // WebMap / WebScene 文档加载，避免把每个图层都转换成 GeoView 的 scene.json。
-const PORTAL_SNAPSHOT = globalThis.__GEOVIEW_EXPORT_BUILD__
-  ? EXPORT?.portalItem || null
-  : await fetch('portal-item.json')
-      .then((res) => (res.ok ? res.json() : null))
-      .catch(() => null);
+markBoot('portalItemLoaded');
 const READONLY_PORTAL_ITEM = Boolean(PORTAL_SNAPSHOT?.data);
 
 const map = READONLY_PORTAL_ITEM
-  ? String(PORTAL_SNAPSHOT.type) === 'Web Scene'
-    ? WebScene.fromJSON(PORTAL_SNAPSHOT.data)
-    : WebMap.fromJSON(PORTAL_SNAPSHOT.data)
+  ? MapClass.fromJSON(PORTAL_SNAPSHOT.data)
   : MODE === 'map'
-    ? new WebMap({ basemap: INITIAL_BASEMAP })
-    : new WebScene({ basemap: INITIAL_BASEMAP, ground: new Ground({}) });
-// 注意：上面的 WebMap / WebScene 都是 ArcGIS 的 Map 子类；
+    ? new MapClass({ basemap: INITIAL_BASEMAP })
+    : new MapClass({
+        basemap: INITIAL_BASEMAP,
+        ground: new (await loadGroundClass())({}),
+      });
+markBoot('mapCreated');
+// 注意：上面的 MapClass 是 ArcGIS 的 WebMap / WebScene 子类；
 // key → layer 的索引要用原生 Map
 const layerKeys = new globalThis.Map();
 const layerSpecs = new globalThis.Map();
+let initialZoomDone = false;
+const LAYER_SYNC_CONCURRENCY = 4;
 
 let view;
 if (MODE === 'map') {
@@ -298,12 +396,35 @@ if (!globalThis.__GEOVIEW_EXPORT_BUILD__) {
   window.__scene = {
     map,
     view,
-    WebMap,
-    WebScene,
+    MapClass,
     esriConfig,
     IdentityManager,
     mode: MODE,
   };
+  window.__bootMarks = BOOT_MARKS;
+}
+markBoot('viewCreated');
+setBootLoadingText('正在准备地图视图…');
+
+let initialPreloadPromise = null;
+let initialPreloadFailed = false;
+if (
+  !globalThis.__GEOVIEW_EXPORT_BUILD__ &&
+  !READONLY_PORTAL_ITEM &&
+  Array.isArray(INITIAL_SCENE?.layers) &&
+  INITIAL_SCENE.layers.length
+) {
+  setBootLoadingText('正在加载地图图层…');
+  initialPreloadPromise = syncLayers({
+    layers: INITIAL_SCENE.layers,
+    apply: false,
+    zoom: false,
+  }).catch((err) => {
+    initialPreloadFailed = true;
+    markBoot('initialPreloadError');
+    BOOT_MARKS.initialPreloadError = String(err?.message || err);
+    return null;
+  });
 }
 
 // ---------- 底图 ----------
@@ -481,11 +602,11 @@ async function portalBasemapFrom(def) {
     return null;
   };
 
-  const baseLayers = [];
-  for (const item of def.baseMapLayers || []) {
-    const layer = await convert(item);
-    if (layer) baseLayers.push(layer);
-  }
+  const [BasemapClass, converted] = await Promise.all([
+    loadBasemapClass(),
+    Promise.all((def.baseMapLayers || []).map((item) => convert(item))),
+  ]);
+  const baseLayers = converted.filter(Boolean);
   if (!baseLayers.length) return null;
   const referenceLayers =
     def.labels === false
@@ -495,7 +616,7 @@ async function portalBasemapFrom(def) {
             (def.referenceLayers || []).map((item) => convert(item))
           )
         ).filter(Boolean);
-  return new Basemap({
+  return new BasemapClass({
     title: def.title || 'Portal 默认底图',
     baseLayers,
     ...(referenceLayers.length ? { referenceLayers } : {}),
@@ -526,6 +647,7 @@ async function setBasemap(id, labels = true, portalDef = null) {
     return currentBasemapId;
   }
 
+  const BasemapClassPromise = loadBasemapClass();
   const baseLayers = await Promise.all(
     spec.base.map(([layerId, title]) => tiandituLayer(layerId, title, spec.tileSet))
   );
@@ -534,7 +656,8 @@ async function setBasemap(id, labels = true, portalDef = null) {
         spec.reference.map(([layerId, title]) => tiandituLayer(layerId, title, spec.tileSet))
       )
     : [];
-  map.basemap = new Basemap({
+  const BasemapClass = await BasemapClassPromise;
+  map.basemap = new BasemapClass({
     title: spec.title,
     baseLayers,
     referenceLayers,
@@ -575,13 +698,18 @@ async function refreshViewerConfig() {
 }
 
 // 3D 地形：默认平面；Agent 需要时通过 ctx.setGround({ url }) 添加 ElevationLayer。
-function setGround(def) {
+async function setGround(def) {
   if (!def || !def.url) {
-    map.ground = new Ground({});
+    const GroundClass = await loadGroundClass();
+    map.ground = new GroundClass({});
     return { kind: 'flat' };
   }
-  map.ground = new Ground({
-    layers: [new ElevationLayer({ url: def.url, title: def.title || '地形' })],
+  const [GroundClass, ElevationLayerClass] = await Promise.all([
+    loadGroundClass(),
+    loadElevationLayerClass(),
+  ]);
+  map.ground = new GroundClass({
+    layers: [new ElevationLayerClass({ url: def.url, title: def.title || '地形' })],
   });
   return { kind: 'elevation', url: def.url };
 }
@@ -778,7 +906,7 @@ function describeLayer(layer) {
     ? layer.allSublayers.toArray()
     : layer.sublayers?.toArray?.() || [];
   const out = {
-    id: layer.id,
+    id: workspaceLayerIds.get(layer) || layer.id,
     title: layer.title,
     url: layer.url,
     // 用 MapServer 子图层地址建的 FeatureLayer，SDK 会把 url 归一到服务根，
@@ -840,7 +968,11 @@ function findLayer(idOrTitle) {
   const target = String(idOrTitle);
   return (
     map.layers.toArray().find(
-      (l) => String(l.id) === target || l.title === target || l.url === target
+      (l) =>
+        String(l.id) === target ||
+        workspaceLayerIds.get(l) === target ||
+        l.title === target ||
+        l.url === target
     ) || null
   );
 }
@@ -932,7 +1064,7 @@ function describeForScene(layer) {
 
   const kind = layerKind(layer);
   const item = {
-    id: layer.id,
+    id: workspaceLayerIds.get(layer) || layer.id,
     title: layer.title,
     kind,
     visible: layer.visible !== false,
@@ -1212,6 +1344,19 @@ let cleanup = null;
 let activeModule = userModule;
 let applyQueue = Promise.resolve();
 let applyToken = 0;
+let helperCleanups = [];
+
+function runHelperCleanups() {
+  const pending = helperCleanups;
+  helperCleanups = [];
+  for (let index = pending.length - 1; index >= 0; index -= 1) {
+    try {
+      pending[index]();
+    } catch (err) {
+      console.warn('[scene] helper cleanup 抛出异常', err);
+    }
+  }
+}
 
 // 等画面稳定：一次 applied 之后补一条 settled，纯诊断用途，绝不阻塞 applied。
 // 不用 view.watch（4.32 起已废弃），轮询 updating 就够，且不受 rAF 节流影响。
@@ -1253,6 +1398,7 @@ async function doApply() {
   const mod = activeModule;
   const startedAt = performance.now();
 
+  runHelperCleanups();
   if (typeof cleanup === 'function') {
     try {
       cleanup();
@@ -1297,6 +1443,7 @@ async function doApply() {
     drawHint: view.updating ? 'drawing' : 'idle',
     scene: currentSceneSnapshot(),
   });
+  markBoot('firstApplied');
 
   // 不阻塞：画面稳定后再补一条，用于诊断"已应用但没画出来"
   const settledFrom = Date.now();
@@ -1692,6 +1839,9 @@ async function addLayer(spec = {}, { reapply = true } = {}) {
     }
   }
 
+  if (id !== undefined && id !== null && String(id).trim()) {
+    workspaceLayerIds.set(layer, String(id));
+  }
   map.add(layer);
   if (key) {
     layerKeys.set(key, layer);
@@ -1751,9 +1901,7 @@ function removeLayer({ key, url, title } = {}) {
 
 // 按 scene.json 对账：移除 scene 里没有的图层，新增或定义变化的图层才重建，
 // 已加载且定义未变的图层原地复用（不再每加一个图层就重载全部旧图层）。
-const LAYER_SYNC_CONCURRENCY = 4;
-
-async function syncLayers({ layers = [] } = {}) {
+async function syncLayers({ layers = [], apply = true, zoom = true } = {}) {
   const desired = [];
   for (const spec of Array.isArray(layers) ? layers : []) {
     if (!spec?.url) continue;
@@ -1825,6 +1973,7 @@ async function syncLayers({ layers = [] } = {}) {
   await Promise.all(
     Array.from({ length: Math.min(LAYER_SYNC_CONCURRENCY, toLoad.length) }, () => worker())
   );
+  markBoot('initialLayersLoaded');
 
   if (desired.length && typeof map.reorder === 'function') {
     const ordered = [];
@@ -1840,7 +1989,8 @@ async function syncLayers({ layers = [] } = {}) {
       }
     }
   }
-  if (toLoad.length > 0) {
+  if (zoom && (toLoad.length > 0 || !initialZoomDone)) {
+    initialZoomDone = desired.some((spec) => spec.zoom !== false);
     for (let index = desired.length - 1; index >= 0; index -= 1) {
       const spec = desired[index];
       if (spec.zoom === false) continue;
@@ -1851,7 +2001,7 @@ async function syncLayers({ layers = [] } = {}) {
     }
   }
 
-  await applyNow(activeModule);
+  if (apply) await applyNow(activeModule);
   const failed = errors.filter(Boolean);
   if (failed.length) throw new Error(`场景同步失败：${failed.join('；')}`);
   return getState();
@@ -1986,6 +2136,8 @@ async function syncViewCompat(viewData, { forceBasemap = false } = {}) {
       error: err?.message || String(err),
     });
   }
+  markBoot('firstSyncDone');
+  if (!globalThis.__GEOVIEW_EXPORT_BUILD__) scheduleHideBootLoading();
   return { ...getState(), errors };
 }
 
@@ -2211,6 +2363,206 @@ function describe(target) {
   return base;
 }
 
+// ---------- 样式与叠层 helper ----------
+function styleCategorical(target, options = {}) {
+  const item = resolveTarget(target);
+  return style(
+    item,
+    buildCategoricalPatch({
+      ...options,
+      geometryType: options.geometryType || geometryTypeOf(item),
+    })
+  );
+}
+
+function styleChoropleth(target, options = {}) {
+  const item = resolveTarget(target);
+  return style(
+    item,
+    buildChoroplethPatch({
+      ...options,
+      geometryType: options.geometryType || geometryTypeOf(item),
+    })
+  );
+}
+
+function labelBy(target, options = {}) {
+  const item = resolveTarget(target);
+  const labelingInfo = buildLabelingInfo({
+    ...options,
+    geometryType: options.geometryType || geometryTypeOf(item),
+  });
+  return style(item, { labelingInfo: [labelingInfo] });
+}
+
+function overlayTheme(theme) {
+  if (String(theme || '').toLowerCase() === 'dark') {
+    return {
+      background: 'rgba(20,25,31,0.88)',
+      border: 'rgba(255,255,255,0.18)',
+      foreground: '#f1f5f9',
+      muted: 'rgba(226,232,240,0.76)',
+      shadow: '0 8px 24px rgba(0,0,0,0.28)',
+    };
+  }
+  return {
+    background: 'rgba(252,249,243,0.94)',
+    border: 'rgba(70,54,36,0.18)',
+    foreground: '#2b241c',
+    muted: 'rgba(65,53,40,0.72)',
+    shadow: '0 8px 24px rgba(30,22,14,0.16)',
+  };
+}
+
+function removeOverlayWrap(wrap) {
+  const root = wrap?.parentNode;
+  if (!root) return;
+  root.removeChild(wrap);
+  if (!root.children.length && root.parentNode) {
+    root.parentNode.removeChild(root);
+  }
+}
+
+function registerHelperOverlay(element, options = {}) {
+  const container = view?.container;
+  if (!container || typeof document === 'undefined' || !element) return element;
+  let root = container.querySelector?.('.dsh-paint-overlays');
+  if (!root) {
+    root = document.createElement('div');
+    root.className = 'dsh-paint-overlays';
+    root.style.cssText =
+      'position:absolute;inset:0;pointer-events:none;z-index:20;overflow:hidden;font-family:system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;';
+    container.appendChild(root);
+  }
+  const id = options.id === undefined || options.id === null ? '' : String(options.id);
+  if (id) {
+    const existing = Array.from(root.children).find(
+      (child) => child.dataset?.overlayId === id
+    );
+    if (existing) removeOverlayWrap(existing);
+  }
+  const wrap = document.createElement('div');
+  if (id) wrap.dataset.overlayId = id;
+  wrap.style.cssText = `position:absolute;${overlayPositionStyle(
+    options.position
+  )}max-width:min(360px,calc(100% - 32px));pointer-events:${
+    options.pointerEvents === false ? 'none' : 'auto'
+  };`;
+  wrap.appendChild(element);
+  root.appendChild(wrap);
+  helperCleanups.push(() => removeOverlayWrap(wrap));
+  return element;
+}
+
+function addOverlay(element, options = {}) {
+  if (!element) throw new Error('addOverlay 需要一个 DOM 元素');
+  return registerHelperOverlay(element, options);
+}
+
+function addTitleCard(options = {}) {
+  if (typeof document === 'undefined') return null;
+  const title = options.title === undefined ? '' : String(options.title);
+  const eyebrow = options.eyebrow === undefined ? '' : String(options.eyebrow);
+  const subtitle =
+    options.subtitle === undefined
+      ? ''
+      : Array.isArray(options.subtitle)
+        ? options.subtitle.join('\n')
+        : String(options.subtitle);
+  if (!title && !eyebrow && !subtitle) {
+    throw new Error('addTitleCard 至少需要 title、eyebrow 或 subtitle');
+  }
+  const theme = overlayTheme(options.theme);
+  const accent = cssColor(options.accent ?? '#b23a2b', 1);
+  const card = document.createElement('section');
+  card.style.cssText = `box-sizing:border-box;padding:14px 16px;border-radius:10px;border:1px solid ${theme.border};border-left:4px solid ${accent};background:${theme.background};color:${theme.foreground};box-shadow:${theme.shadow};backdrop-filter:blur(6px);line-height:1.35;`;
+  if (eyebrow) {
+    const node = document.createElement('div');
+    node.textContent = eyebrow;
+    node.style.cssText = `font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:${accent};margin-bottom:4px;`;
+    card.appendChild(node);
+  }
+  if (title) {
+    const node = document.createElement('div');
+    node.textContent = title;
+    node.style.cssText = 'font-size:20px;font-weight:700;line-height:1.25;';
+    card.appendChild(node);
+  }
+  if (subtitle) {
+    const node = document.createElement('div');
+    node.textContent = subtitle;
+    node.style.cssText = `font-size:12.5px;line-height:1.55;color:${theme.muted};margin-top:6px;white-space:pre-line;`;
+    card.appendChild(node);
+  }
+  return registerHelperOverlay(card, {
+    id: options.id ?? 'title',
+    position: options.position || 'top-left',
+  });
+}
+
+function addLegend(options = {}) {
+  if (typeof document === 'undefined') return null;
+  const items = Array.isArray(options.items) ? options.items : [];
+  if (!items.length) throw new Error('addLegend 需要非空 items 数组');
+  const theme = overlayTheme(options.theme);
+  const card = document.createElement('section');
+  card.style.cssText = `box-sizing:border-box;padding:12px 14px;border-radius:10px;border:1px solid ${theme.border};background:${theme.background};color:${theme.foreground};box-shadow:${theme.shadow};backdrop-filter:blur(6px);line-height:1.35;`;
+  if (options.title) {
+    const title = document.createElement('div');
+    title.textContent = String(options.title);
+    title.style.cssText = 'font-size:13px;font-weight:700;margin-bottom:4px;';
+    card.appendChild(title);
+  }
+  if (options.subtitle) {
+    const subtitle = document.createElement('div');
+    subtitle.textContent = String(options.subtitle);
+    subtitle.style.cssText = `font-size:11.5px;line-height:1.45;color:${theme.muted};margin-bottom:7px;`;
+    card.appendChild(subtitle);
+  }
+  const list = document.createElement('div');
+  list.style.cssText = 'display:grid;gap:6px;';
+  for (const item of items) {
+    if (!item || item.label === undefined || item.color === undefined) {
+      throw new Error('每个图例项需要 label 和 color');
+    }
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;align-items:center;gap:8px;font-size:12px;';
+    const color = cssColor(item.color, item.opacity ?? 1);
+    const [r, g, b] = parseColor(item.color, 1);
+    const border = item.border
+      ? cssColor(item.border, 1)
+      : `rgba(${r}, ${g}, ${b}, 1)`;
+    const shape = String(item.shape || 'swatch').toLowerCase();
+    const marker = document.createElement('span');
+    marker.style.cssText = 'flex:0 0 auto;display:inline-block;box-sizing:border-box;';
+    if (shape === 'line') {
+      marker.style.cssText += `width:22px;height:0;border-top:3px solid ${color};`;
+    } else if (shape === 'dot') {
+      marker.style.cssText += `width:12px;height:12px;border-radius:50%;background:${color};border:1px solid ${border};`;
+    } else if (shape === 'diamond') {
+      marker.style.cssText += `width:11px;height:11px;margin:0 3px;background:${color};border:1px solid ${border};transform:rotate(45deg);`;
+    } else {
+      marker.style.cssText += `width:18px;height:12px;border-radius:3px;background:${color};border:1px solid ${border};`;
+    }
+    const label = document.createElement('span');
+    label.textContent = String(item.label);
+    row.appendChild(marker);
+    row.appendChild(label);
+    list.appendChild(row);
+  }
+  card.appendChild(list);
+  if (options.footer) {
+    const footer = document.createElement('div');
+    footer.textContent = String(options.footer);
+    footer.style.cssText = `font-size:10.5px;line-height:1.45;color:${theme.muted};margin-top:8px;`;
+    card.appendChild(footer);
+  }
+  return registerHelperOverlay(card, {
+    id: options.id ?? 'legend',
+    position: options.position || 'bottom-left',
+  });
+}
+
 const ctx = {
   view,
   map,
@@ -2232,6 +2584,12 @@ const ctx = {
   describe,
   fieldsOf,
   style,
+  styleCategorical,
+  styleChoropleth,
+  labelBy,
+  addOverlay,
+  addTitleCard,
+  addLegend,
   camera: () => (MODE === 'map' ? null : view.camera?.toJSON?.() || null),
   setGround: (def) => setGround(def),
   reapply: () => applyNow(activeModule),
@@ -2286,14 +2644,30 @@ async function bootStandalone() {
     }
     if (INITIAL_SCENE?.view) await applyView(INITIAL_SCENE.view);
     post({ type: 'standalone-ready', layerCount: map.layers.length });
+    scheduleHideBootLoading();
   } catch (err) {
+    setBootLoadingText(`地图加载失败：${err?.message || err}`);
     post({ type: 'error', message: `导出页面初始化失败：${err?.message || err}` });
   }
 }
 
 view
-  .when(() => {
+  .when(async () => {
     booted = true;
+    markBoot('viewReady');
+    setBootLoadingText(
+      initialPreloadPromise ? '正在完成地图图层…' : '正在绘制地图…'
+    );
+    let preloadFailed = initialPreloadFailed;
+    if (initialPreloadPromise) {
+      await initialPreloadPromise;
+      preloadFailed = initialPreloadFailed;
+      if (preloadFailed) {
+        markBoot('initialPreloadFailed');
+      } else {
+        markBoot('initialPreloadDone');
+      }
+    }
     // 默认无底图，外壳随后按用户上次的选择覆盖（换底图不改 view.extent）。
     // 导出页面没有外壳，保留 scene.json 里已经挂上的底图。
     if (!globalThis.__GEOVIEW_EXPORT_BUILD__ && !basemapChosen) setBasemap('none').catch(() => {});
@@ -2307,10 +2681,14 @@ view
       labels: currentBasemapLabels,
       scene: currentSceneSnapshot(),
     });
-    applyNow(activeModule);
-    if (globalThis.__GEOVIEW_EXPORT_BUILD__) bootStandalone();
+    markBoot('readyPosted');
+    await applyNow(activeModule);
+    markBoot('readyPaintApplied');
+    if (globalThis.__GEOVIEW_EXPORT_BUILD__) await bootStandalone();
+    else if (!preloadFailed) scheduleHideBootLoading();
   })
   .catch((err) => {
+    setBootLoadingText(`地图加载失败：${err?.message || err}`);
     post({ type: 'error', message: `地图初始化失败：${err?.message || err}` });
   });
 

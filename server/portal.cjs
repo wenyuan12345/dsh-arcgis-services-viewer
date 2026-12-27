@@ -399,6 +399,7 @@ function normalizeBaseMap(raw) {
 const BASEMAPS_CACHE_TTL_MS = 5 * 60_000;
 const BASEMAPS_CACHE_MAX = 32;
 const BASEMAPS_FETCH_CONCURRENCY = 4;
+const BASEMAPS_FAILURE_TTL_MS = 60_000;
 const basemapsCache = new Map(); // portal|username -> { expiresAt, value, pending }
 
 async function loadBasemaps(source) {
@@ -488,28 +489,59 @@ async function loadBasemaps(source) {
   return list;
 }
 
-async function basemaps(source) {
+async function basemaps(source, options = {}) {
   const url = normalizePortalUrl(source?.url);
   if (!url) return [];
   const username = String(source?.username || '').trim();
   const key = `${url}|${username}`;
   const now = Date.now();
+  const timeoutMs =
+    Number.isFinite(Number(options.timeoutMs)) && Number(options.timeoutMs) > 0
+      ? Math.floor(Number(options.timeoutMs))
+      : 0;
   const hit = basemapsCache.get(key);
   if (hit) {
     if (hit.pending) return hit.pending;
-    if (hit.expiresAt > now) return hit.value;
+    if (hit.expiresAt > now) {
+      if (hit.error) throw hit.error;
+      return hit.value;
+    }
     basemapsCache.delete(key);
   }
-  const entry = { expiresAt: 0, value: null, pending: null };
-  entry.pending = loadBasemaps(source).then(
+  const entry = { expiresAt: 0, value: null, pending: null, error: null };
+  const work = loadBasemaps(source);
+  let timer = null;
+  const limited =
+    timeoutMs > 0
+      ? Promise.race([
+          work,
+          new Promise((_, reject) => {
+            timer = setTimeout(() => {
+              const error = new Error(`Portal 底图库查询超时（${timeoutMs} ms）`);
+              error.code = 'ETIMEDOUT';
+              reject(error);
+            }, timeoutMs);
+            timer.unref?.();
+          }),
+        ])
+      : work;
+  entry.pending = limited.then(
     (value) => {
+      if (timer) clearTimeout(timer);
       entry.pending = null;
       entry.value = value;
+      entry.error = null;
       entry.expiresAt = Date.now() + BASEMAPS_CACHE_TTL_MS;
       return value;
     },
     (err) => {
-      if (basemapsCache.get(key) === entry) basemapsCache.delete(key);
+      if (timer) clearTimeout(timer);
+      if (basemapsCache.get(key) === entry) {
+        entry.pending = null;
+        entry.value = null;
+        entry.error = err;
+        entry.expiresAt = Date.now() + BASEMAPS_FAILURE_TTL_MS;
+      }
       throw err;
     }
   );

@@ -146,6 +146,14 @@ function startMockArcGisService() {
       res.setHeader('content-type', 'application/json; charset=utf-8');
       res.end(JSON.stringify(payload));
     };
+    if (url.pathname === '/Seed/FeatureServer/0') {
+      sendJson({ ...layerMeta(0), id: 0, name: 'Layer Seed' });
+      return;
+    }
+    if (url.pathname === '/Seed/FeatureServer') {
+      sendJson({ ...serviceRoot, mapName: 'Seed', layers: [serviceRoot.layers[0]] });
+      return;
+    }
     const layerMatch = url.pathname.match(/\/FeatureServer\/(\d+)$/i);
     if (layerMatch) {
       const id = Number(layerMatch[1]);
@@ -219,6 +227,19 @@ workspace.setViewState(viewId, {
 const mock = startMockArcGisService();
 await listen(mock.server);
 const mockBase = `http://127.0.0.1:${mock.server.address().port}`;
+
+// Seed one layer into scene.json before the runtime boots, exercising the
+// initial-scene preload path used when a service already exists on first open.
+workspace.addLayer(viewId, {
+  id: 'seed-layer',
+  key: 'seed-layer',
+  title: 'Layer Seed',
+  url: `${mockBase}/Seed/FeatureServer/0`,
+  kind: 'feature',
+  fields: ['OBJECTID', 'NAME'],
+  visible: true,
+  zoom: false,
+});
 
 const viteRuntime = new ViteRuntimeManager({
   baseDir: path.join(workspaceDir, '.dsh-arcgis-services-viewer'),
@@ -309,8 +330,24 @@ try {
   if (!result.hmr || result.hmr.version !== 2 || !(result.hmr.runs >= 2)) {
     throw new Error(`paint.js HMR 未生效：${JSON.stringify(result.hmr)}`);
   }
+  if (!result.initialSeedLoaded || !result.bootMarks?.initialPreloadDone) {
+    throw new Error(
+      `首屏图层预加载未完成：seed=${result.initialSeedLoaded} boot=${JSON.stringify(result.bootMarks)}`
+    );
+  }
+  if (!result.loaderGone) {
+    throw new Error('地图首屏加载层在画布就绪后未隐藏/移除');
+  }
   if (!result.hmr.appliedScene || !Array.isArray(result.hmr.appliedScene.layers)) {
     throw new Error(`运行时 applied 事件未携带场景快照：${JSON.stringify(result.hmr)}`);
+  }
+  if (
+    result.hmr.overlayRoots !== 1 ||
+    result.hmr.overlayCount !== 2 ||
+    !result.hmr.overlayText.includes('Style Helper') ||
+    !result.hmr.overlayText.includes('Layers')
+  ) {
+    throw new Error(`paint helper 叠层未正确渲染：${JSON.stringify(result.hmr)}`);
   }
   if (
     !result.screenshot?.pngOk ||
@@ -335,6 +372,12 @@ try {
     throw new Error(`并行图层顺序不正确：${JSON.stringify(result.layers)}`);
   }
   if (
+    JSON.stringify(result.layers.sceneIds) !==
+    JSON.stringify(['smoke-layer-0', 'smoke-layer-1', 'smoke-layer-2'])
+  ) {
+    throw new Error(`运行时图层 id 未对齐工作区 id：${JSON.stringify(result.layers)}`);
+  }
+  if (
     mock.stats.maxMetadata < 2 ||
     mock.stats.requestsByLayer.some((count) => count !== 1)
   ) {
@@ -352,8 +395,14 @@ try {
   ) {
     throw new Error(`非 JS 文件写入未触发即时重应用：${JSON.stringify(result.assetRefresh)}`);
   }
+  if (
+    result.assetRefresh.overlayRootsAfter !== 1 ||
+    result.assetRefresh.overlayCountAfter !== 2
+  ) {
+    throw new Error(`重跑 paint 后 helper 叠层未清理旧节点：${JSON.stringify(result.assetRefresh)}`);
+  }
   console.log(
-    `[smoke] vite runtime OK: ${result.localRequestCount} local requests, paint renderer=${result.paintSmoke.rendererType}, hmr v${result.hmr.version}, layers=${result.layers.order.join('/')} (max metadata concurrency=${mock.stats.maxMetadata}, requests/layer=${mock.stats.requestsByLayer.join('/')}), asset refresh runs=${result.assetRefresh.runsBefore}->${result.assetRefresh.runsAfter}, white screenshot=${result.screenshot.pngFirstPixel.join(',')}`
+    `[smoke] vite runtime OK: ${result.localRequestCount} local requests, boot=${JSON.stringify(result.bootMarks || {})}, paint renderer=${result.paintSmoke.rendererType}, hmr v${result.hmr.version}, layers=${result.layers.order.join('/')} (max metadata concurrency=${mock.stats.maxMetadata}, requests/layer=${mock.stats.requestsByLayer.join('/')}), asset refresh runs=${result.assetRefresh.runsBefore}->${result.assetRefresh.runsAfter}, white screenshot=${result.screenshot.pngFirstPixel.join(',')}`
   );
 } finally {
   await viteRuntime.stop().catch(() => {});

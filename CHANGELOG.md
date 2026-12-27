@@ -2,6 +2,20 @@
 
 All notable changes to `dsh-arcgis-services-viewer` are documented in this file.
 
+## 0.20.3
+
+- Add optional runtime style helpers (`ctx.styleCategorical`, `ctx.styleChoropleth`, `ctx.labelBy`, `ctx.addTitleCard`, `ctx.addLegend`, `ctx.addOverlay`) with automatic cleanup of their overlays; helpers are explicitly optional and do not replace hand-written renderer JSON, `@arcgis/core` imports or custom code.
+- Keep map visualization focused on the ArcGIS service layers: the prompt and tool descriptions now default to renderer/labels/filters/opacity and forbid automatic title/legend cards, decorative backgrounds, large CSS blocks or unrelated DOM unless the user explicitly requests them.
+- Enrich service and layer metadata in `arcgis_describe_service` / `arcgis_add_service_to_map`: field aliases/types/coded domains, display field, geometry, spatial reference, full extent, scale range, subtype info, capabilities, default renderer summary, service layer overview and total layer count. Whole MapServer loads persist all sublayer field metadata, and runtime metadata hydration preserves aliases/domains.
+- Add optional `include_values` and `value_fields` to `arcgis_add_service_to_map` to fetch feature count, samples, distinct values and numeric min/max/avg in the same tool call; extend `arcgis_query_layer` with field metadata and parallel numeric statistics (with sample fallback).
+- Compress the system prompt (about 13.2k → 9.0k characters) and tool descriptions (about 9.5k → 6.6k characters), and stop repeating `runtimeStatus.scene` / `viewMeta` / full view payloads in tool results; the live scene is returned once as `runtimeScene`.
+- Add per-tool timing logs (`[dsh-arcgis] tool=... totalMs=... waitRuntimeMs=...`); set `DSH_ARCGIS_TIMING=0` to disable them.
+- Improve first-paint behavior: show an immediate staged loading overlay in the map iframe, prefetch initial metadata and modules in parallel, preload the active scene's layers before ready, and dismiss the loader after the first rendered frame. Keep 2D `WebMap`/`MapView` in the static module graph while lazy-loading 3D `WebScene`/`SceneView`, `Basemap`, `Ground` and `ElevationLayer`.
+- Wait for Vite dependency optimization to settle before exposing the iframe runtime URL, avoiding a blank first load caused by Vite's post-optimization full reload; add stage boot marks for diagnostics.
+- Fix runtime layer id alignment so `ctx.layer()` accepts the stable workspace layer id returned by `arcgis_get_view_info` (in addition to title and URL), preventing a full `paint.js` rewrite after a false “layer not found” error.
+- Reduce non-style startup/tool stalls: optional Portal basemap lookups now use a 3 s timeout and a 60 s failure cache, and non-critical runtime-status waits were shortened (`set_basemap` 2.2 s; other mutations 3 s).
+- Expand tests to 42 cases (style helpers, service metadata/domains, numeric query stats, tool timing, Portal basemap timeout/cache) and extend Electron E2E coverage for helper overlays, workspace layer id mapping, initial-scene preloading and loader removal.
+
 ## 0.20.2
 
 - Reuse already-loaded layers during scene sync: `syncLayers` now fingerprints layer definitions and only loads/reloads new or changed layers, instead of tearing down and reloading every existing layer whenever one layer is added, removed or a basemap changes. This removes repeated ArcGIS metadata/feature requests and map flash when loading several sublayers one by one.

@@ -192,6 +192,73 @@ function fieldTypesOf(layer, sublayer) {
   return types;
 }
 
+function finiteNumber(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+function isNumericField(type) {
+  const text = String(type || '').toLowerCase();
+  if (!text) return false;
+  if (text.includes('oid') || text.includes('geometry') || text.includes('date')) return false;
+  return /(double|single|integer|smallinteger|bigint|long|float|decimal)/.test(text);
+}
+
+function targetFieldTypes(fieldTypes, fields) {
+  const byName = new Map(
+    (Array.isArray(fieldTypes) ? fieldTypes : [])
+      .filter((item) => item && item.name)
+      .map((item) => [String(item.name), item])
+  );
+  return fields
+    .map((name) => byName.get(String(name)))
+    .filter(Boolean)
+    .map((item) => {
+      const out = {
+        name: String(item.name),
+        type: String(item.type || ''),
+        alias: String(item.alias || ''),
+      };
+      if (item.domain && typeof item.domain === 'object') out.domain = item.domain;
+      return out;
+    });
+}
+
+function fieldTypeLabel(type) {
+  const short = String(type || '')
+    .replace(/^esriFieldType/i, '')
+    .toLowerCase();
+  if (short === 'string') return 'string';
+  if (short === 'oid') return 'oid';
+  if (/double|single|integer|smallinteger|bigint|long|float|decimal/.test(short)) {
+    return 'number';
+  }
+  if (short === 'date') return 'date';
+  if (short === 'geometry') return 'geometry';
+  return short;
+}
+
+function fieldDetailsText(fieldTypes, fields, limit = 20) {
+  const meta = targetFieldTypes(fieldTypes, fields);
+  if (!meta.length) return '';
+  const parts = meta.slice(0, limit).map((item) => {
+    const bits = [];
+    if (item.alias && item.alias !== item.name) bits.push(item.alias);
+    const type = fieldTypeLabel(item.type);
+    if (type) bits.push(type);
+    if (item.domain?.type === 'codedValue' && Array.isArray(item.domain.codedValues)) {
+      bits.push(`枚举 ${item.domain.codedValues.length} 项`);
+    } else if (item.domain?.type === 'range') {
+      bits.push('数值范围域');
+    }
+    return bits.length ? `${item.name}(${bits.join(',')})` : item.name;
+  });
+  return `${parts.join('、')}${
+    meta.length > limit ? ` … 共 ${meta.length} 个字段` : ''
+  }`;
+}
+
 function formatAttributes(attributes) {
   const text = JSON.stringify(attributes || {});
   return text.length > 500 ? `${text.slice(0, 500)}…` : text;
@@ -229,6 +296,7 @@ export async function queryLayerAttributes(config, view, options = {}) {
 
   const requestedUniqueFields = normalizeList(options.unique_fields);
   const fieldTypes = fieldTypesOf(layer, sublayer);
+  const targetTypes = targetFieldTypes(fieldTypes, targetFields);
   const autoStringFields = targetFields
     .filter((name) => {
       const meta = fieldTypes.find((item) => String(item?.name || '') === name);
@@ -237,6 +305,22 @@ export async function queryLayerAttributes(config, view, options = {}) {
     })
     .slice(0, 5);
   const uniqueFields = requestedUniqueFields.length ? requestedUniqueFields : autoStringFields;
+  const oidFields = new Set([
+    String(layer?.objectIdField || ''),
+    String(sublayer?.objectIdField || ''),
+  ]);
+  const numericFields = targetFields
+    .map((name) => ({
+      name,
+      type: fieldTypes.find((item) => String(item?.name || '') === name)?.type || '',
+    }))
+    .filter((item) => !oidFields.has(item.name) && isNumericField(item.type))
+    .slice(0, 12);
+  const statsDefinitions = numericFields.flatMap((item, index) => [
+    { field: item.name, key: `min_${index}`, statisticType: 'min' },
+    { field: item.name, key: `max_${index}`, statisticType: 'max' },
+    { field: item.name, key: `avg_${index}`, statisticType: 'avg' },
+  ]);
 
   // Count, sample and distinct-value queries are independent; run them in
   // parallel (bounded to 5 distinct queries at once, covering the default
@@ -260,6 +344,23 @@ export async function queryLayerAttributes(config, view, options = {}) {
     returnGeometry: false,
     resultRecordCount: limit,
   });
+  const statsTask =
+    statsDefinitions.length && layer.supportsStatistics !== false
+      ? queryRest(config, layer.url, queryUrl, {
+          where,
+          returnGeometry: false,
+          outStatistics: JSON.stringify(
+            statsDefinitions.map((item) => ({
+              statisticType: item.statisticType,
+              onStatisticField: item.field,
+              outStatisticFieldName: item.key,
+            }))
+          ),
+        }).then(
+          (data) => ({ data, error: null }),
+          (error) => ({ data: null, error })
+        )
+      : Promise.resolve({ data: null, error: null });
   const uniqueTask = mapWithConcurrency(uniqueFields, 5, async (field) => {
     try {
       const distinct = await queryRest(config, layer.url, queryUrl, {
@@ -286,7 +387,7 @@ export async function queryLayerAttributes(config, view, options = {}) {
       return { field, values: [], truncated: false, error };
     }
   });
-  const [countSettled, sampleSettled, uniqueResults] = await Promise.all([
+  const [countSettled, sampleSettled, statsSettled, uniqueResults] = await Promise.all([
     countTask.then(
       (value) => ({ value, error: null }),
       (error) => ({ value: null, error })
@@ -295,16 +396,50 @@ export async function queryLayerAttributes(config, view, options = {}) {
       (value) => ({ value, error: null }),
       (error) => ({ value: null, error })
     ),
+    statsTask,
     uniqueTask,
   ]);
   if (sampleSettled.error) throw sampleSettled.error;
   if (countSettled.error) throw countSettled.error;
+  if (statsSettled.error && authError(statsSettled.error)) throw statsSettled.error;
   const count = countSettled.value;
   const sampleData = sampleSettled.value;
   const rawFeatures = Array.isArray(sampleData?.features) ? sampleData.features : [];
   const features = rawFeatures.slice(0, limit).map((feature) => ({
     attributes: feature?.attributes && typeof feature.attributes === 'object' ? feature.attributes : {},
   }));
+
+  const numericStats = {};
+  const statsAttributes = statsSettled.data?.features?.[0]?.attributes || {};
+  numericFields.forEach((item, index) => {
+    const min = finiteNumber(statsAttributes[`min_${index}`]);
+    const max = finiteNumber(statsAttributes[`max_${index}`]);
+    const avg = finiteNumber(statsAttributes[`avg_${index}`]);
+    if (min !== null || max !== null || avg !== null) {
+      numericStats[item.name] = {
+        ...(min !== null ? { min } : {}),
+        ...(max !== null ? { max } : {}),
+        ...(avg !== null ? { avg: Math.round(avg * 1000) / 1000 } : {}),
+        source: 'query',
+      };
+    }
+  });
+  for (const item of numericFields) {
+    if (numericStats[item.name]) continue;
+    const values = features
+      .map((feature) => finiteNumber(feature.attributes?.[item.name]))
+      .filter((value) => value !== null);
+    if (!values.length) continue;
+    const min = Math.min(...values);
+    const max = Math.max(...values);
+    const avg = values.reduce((sum, value) => sum + value, 0) / values.length;
+    numericStats[item.name] = {
+      min,
+      max,
+      avg: Math.round(avg * 1000) / 1000,
+      source: 'sample',
+    };
+  }
 
   const uniqueValues = {};
   const uniqueTruncated = {};
@@ -332,6 +467,21 @@ export async function queryLayerAttributes(config, view, options = {}) {
     `要素总数：${count ?? '未知'}`,
     targetFields.length ? `字段：${targetFields.join(', ')}` : '字段：未记录',
   ];
+  const details = fieldDetailsText(fieldTypes, targetFields, 20);
+  if (details) lines.push(`字段明细：${details}`);
+  const numericEntries = Object.entries(numericStats);
+  if (numericEntries.length) {
+    lines.push(
+      `数值统计：${numericEntries
+        .map(([field, stat]) => {
+          const min = stat.min !== undefined ? stat.min : '?';
+          const max = stat.max !== undefined ? stat.max : '?';
+          const avg = stat.avg !== undefined ? `，均值 ${stat.avg}` : '';
+          return `${field} ${min}~${max}${avg}${stat.source === 'sample' ? '（样例）' : ''}`;
+        })
+        .join('；')}`
+    );
+  }
   const uniqueEntries = Object.entries(uniqueValues);
   if (uniqueEntries.length) {
     lines.push(
@@ -376,9 +526,11 @@ export async function queryLayerAttributes(config, view, options = {}) {
       : null,
     count,
     fields: targetFields,
+    fieldTypes: targetTypes,
     features,
     uniqueValues,
     uniqueTruncated,
+    numericStats,
     message: lines.join('\n'),
   };
 }

@@ -24,18 +24,23 @@ A DeepSeek Harness (DSH) plugin that opens a map workbench in the right sidebar,
   - Docked as a DSH right-sidebar tab, taking about half the screen without covering the conversation
   - Each DSH session keeps its own views, layers, basemaps, styles and outputs
   - The **ArcGIS** button in the session header opens/focuses the panel for that session; map-related Agent tools open it automatically
+  - Opening a session's map shows a loading indicator and enters the map automatically once ready
 - **Multi-view**
   - View tabs support switching, closing and double-click renaming
   - Right-click a view tab to refresh, print, rename or delete the view
   - Remembers each view's 2D extent / 3D viewpoint
 - **Portal and ArcGIS services**
   - Portal search, login and automatic token refresh
+  - Portal search results are paged
   - Public services work without signing in; private content prompts login and jumps to the settings page
   - Supports common ArcGIS services, OGC services and data sources; see **Supported services** below for the full list
+  - Loading a service gives the Agent the layer details it needs (geometry, fields, display field, scale limits, extent and capabilities) so styling takes fewer follow-up steps
+  - Loading and attribute queries can include feature counts, sample data, distinct values and numeric ranges in one request, reducing waiting time
   - Automatically switches to a 3D view when loading 3D services; Voxel creates a local scene with the matching coordinate system
   - Opens Portal Web Map / Web Scene items as read-only views with their own basemap, layers and viewpoint; read-only views cannot be edited
 - **Map visualization**
-  - Describe the colors, labels, classification, filtering, opacity or 3D effects you want in the conversation and let the Agent style the map
+  - Describe the colors, labels, classification, filtering, opacity or 3D effects you want in the conversation and let the Agent style the map layers themselves
+  - By default only the map layers are styled; the Agent does not decorate the page with title cards, legends or background elements. Ask for a title, legend, callout or layout if you want one
   - Supports 2D maps, 3D global scenes and local scenes
   - The Agent can query layer fields, sample data and unique values to help design the styling
 - **Basemaps**
@@ -97,7 +102,7 @@ Open **Settings → ArcGIS Services Viewer** in DeepSeek Harness to:
 - Add, edit, activate, sign in/out, refresh and delete Portals
 - Choose the default basemap for new views
 - Turn basemap labels on/off by default
-- Set your Tianditu Token
+- Set a custom Tianditu Token, or leave it empty / restore the built-in default Token
 
 Changes made on the settings page take effect without restarting `dsh web`.
 
@@ -189,9 +194,9 @@ dsh web
 
 ### Current limitations
 
-- The first time a map opens, it may take a few seconds to load map resources; later opens are faster
+- The first time a map opens in a session, it can take a few seconds to finish loading; a loading message is shown, and later opens are faster
 - Attribute queries only support ArcGIS MapServer / FeatureServer layers; some special services are not supported
-- Quick export captures the map view only and does not include custom DOM overlays such as legend cards
+- Quick export captures the map canvas only and does not include optional title or legend overlays
 - Intranet services with self-signed certificates or CORS disabled may be blocked by browser security policies
 - Layout printing, print service configuration in the UI and Save to Portal are not enabled yet; quick export does not require a print service
 - Portal Web Map / Web Scene are opened read-only; copying to an editable view is not supported yet — create a new view and reload the data if editing is needed
@@ -209,18 +214,23 @@ DeepSeek Harness（DSH）的 ArcGIS 服务查看器插件：在会话右侧打�
   - 以 DSH 右侧栏标签停靠，地图面板约占半屏，不遮挡对话
   - 每个 DSH 会话独立保存自己的视图、图层、底图、样式和输出
   - 会话头部 **ArcGIS** 按钮打开/聚焦当前会话面板；涉及地图操作的 Agent 工具会自动打开面板
+  - 打开某会话的地图时会显示加载提示，准备完成后自动进入地图
 - **多视图**
   - 视图标签支持切换、关闭、双击重命名
   - 右键视图标签可刷新、打印、重命名或删除视图
   - 自动记住每个视图的 2D 范围 / 3D 视角
 - **Portal 与 ArcGIS 服务**
   - 支持 Portal 搜索、登录和 Token 自动刷新
+  - Portal 搜索结果支持分页
   - 未登录时可直接使用公开服务；访问私有内容时会提示登录并跳转到设置页
   - 支持常见 ArcGIS 服务、OGC 服务与数据源，完整列表见下方“支持的服务”
+  - 加载服务时会同时提供图层几何、字段、显示字段、比例尺、范围和能力等信息，减少后续查询次数
+  - 加载与属性查询可在一次请求中返回要素数、属性样例、唯一值和数值范围，缩短样式准备时间
   - 加载三维场景服务时自动切换到三维视图；Voxel 自动创建匹配坐标系的局部场景
   - 支持以只读视图打开 Portal Web Map / Web Scene，保留其自带底图、图层和视角；只读视图不能修改图层、底图或样式
 - **地图可视化**
-  - 在对话中描述你想要的配色、标注、分类、过滤、透明度或 3D 效果，由 Agent 完成地图样式调整
+  - 在对话中描述你想要的配色、标注、分类、过滤、透明度或 3D 效果，由 Agent 完成地图图层本身的样式调整
+  - 默认只调整地图图层本身，不主动给页面添加标题卡、图例卡或装饰背景；需要标题、图例、说明或版面时直接告诉 Agent
   - 支持 2D 地图、3D 全球场景和局部场景
   - 可让 Agent 查询图层字段、样例数据和唯一值，辅助设计样式
 - **底图**
@@ -282,7 +292,7 @@ DeepSeek Harness（DSH）的 ArcGIS 服务查看器插件：在会话右侧打�
 - 添加、编辑、设为当前、登录/退出、刷新状态和删除 Portal
 - 选择新视图的默认底图
 - 设置新视图是否默认显示底图标注
-- 设置天地图 Token
+- 设置自定义天地图 Token，或留空/恢复内置默认 Token
 
 在设置页中修改后无需重启 `dsh web` 即可生效。
 
@@ -374,9 +384,9 @@ dsh web
 
 ### 当前限制
 
-- 首次打开地图时可能需要等待几秒加载地图资源，之后会更快
+- 首次打开某个会话的地图时可能需要几秒完成加载，期间会显示加载提示，之后打开会更快
 - 属性查询仅支持 ArcGIS MapServer / FeatureServer 图层，部分特殊服务不支持
-- 快速出图只截取地图画面，不包含自定义叠加在页面上的图例卡片等元素
+- 快速出图只截取地图画面，不包含可选的标题、图例等叠加元素
 - 访问内网自签证书或未开启跨域的服务时，可能受浏览器安全策略限制
 - 排版出图、界面中的打印服务配置和保存到 Portal 功能暂未启用；快速出图不需要打印服务配置
 - Portal Web Map / Web Scene 目前只支持只读查看，暂不支持复制为可编辑视图；需要编辑时请新建视图后重新加载数据

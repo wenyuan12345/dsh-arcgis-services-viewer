@@ -355,7 +355,7 @@ export function createApiHandler({
           try {
             const profile = activePortalProfile(pluginConfig);
             if (profile) {
-              const list = await portal.basemaps(profile);
+              const list = await portal.basemaps(profile, { timeoutMs: 3000 });
               for (const item of list) {
                 portalBasemaps.push({
                   ...item,

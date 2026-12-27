@@ -397,6 +397,11 @@ export class ViteRuntimeManager {
 
   async viewUrl(viewDir) {
     const base = await this.ensureServer();
+    // Vite can discover/optimize dependencies after listen() resolves. If the
+    // iframe loads before that settles, Vite full-reloads the page once the
+    // browserHash changes, leaving the user staring at a blank map. Wait for
+    // the client optimizer to settle before exposing a URL to the shell.
+    await this.waitForOptimizeDeps();
     this.ensureViewRuntime(viewDir);
     const rel = toPosix(path.relative(this.baseDir, path.resolve(viewDir)));
     if (!rel || rel.startsWith('..')) {
@@ -408,6 +413,53 @@ export class ViteRuntimeManager {
       .map((segment) => encodeURIComponent(segment))
       .join('/');
     return `${base}/${encoded}/`;
+  }
+
+  async waitForOptimizeDeps(timeoutMs = 20_000) {
+    const environment = this.server?.environments?.client;
+    const optimizer = environment?.depsOptimizer;
+    if (!optimizer) return;
+    const deadline = Date.now() + timeoutMs;
+    try {
+      if (optimizer.initState === 'idle' && typeof optimizer.init === 'function') {
+        await optimizer.init();
+      }
+    } catch {
+      return;
+    }
+    while (Date.now() < deadline) {
+      try {
+        if (optimizer.scanProcessing) {
+          await Promise.race([
+            optimizer.scanProcessing.catch(() => {}),
+            new Promise((resolve) => setTimeout(resolve, 120)),
+          ]);
+          continue;
+        }
+        const pending = [
+          ...new Set(
+            Object.values(optimizer.metadata?.discovered || {})
+              .map((entry) => entry?.processing)
+              .filter(Boolean)
+          ),
+        ];
+        if (pending.length) {
+          await Promise.race([
+            Promise.allSettled(pending),
+            new Promise((resolve) => setTimeout(resolve, 120)),
+          ]);
+          continue;
+        }
+        // Give a just-scheduled rerun a chance to publish its batch.
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        const after = Object.values(optimizer.metadata?.discovered || {}).some(
+          (entry) => entry?.processing
+        );
+        if (!after && !optimizer.scanProcessing) return;
+      } catch {
+        return;
+      }
+    }
   }
 
   // Start Vite and pre-transform the runtime entry + paint.js in the background
@@ -441,6 +493,7 @@ export class ViteRuntimeManager {
     if (!rel) return false;
     await server.warmupRequest(`/${rel}runtime/core.js`);
     await server.warmupRequest(`/${rel}src/paint.js`);
+    await this.waitForOptimizeDeps();
     return true;
   }
 

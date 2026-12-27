@@ -140,10 +140,61 @@ function normalizeExtentSpec(raw) {
   };
 }
 
+function mergeFieldTypes(existing, incoming) {
+  const previous = new Map(
+    (Array.isArray(existing) ? existing : [])
+      .filter((field) => field && field.name)
+      .map((field) => [String(field.name), field])
+  );
+  return incoming.slice(0, 200).map((field) => {
+    if (!field || !field.name) return field;
+    const old = previous.get(String(field.name));
+    if (!old) return field;
+    return {
+      ...old,
+      ...field,
+      ...(old.alias && !field.alias ? { alias: old.alias } : {}),
+      ...(old.domain && !field.domain ? { domain: old.domain } : {}),
+    };
+  });
+}
+
+function mergeSublayerFields(existing, incoming) {
+  const previous = new Map(
+    (Array.isArray(existing) ? existing : [])
+      .filter((item) => item && (item.sublayerId ?? item.id) !== undefined)
+      .map((item) => [String(item.sublayerId ?? item.id), item])
+  );
+  return incoming.slice(0, 60).map((item) => {
+    const id = item?.sublayerId ?? item?.id;
+    const old = id === undefined || id === null ? null : previous.get(String(id));
+    if (!old) return item;
+    return {
+      ...old,
+      ...item,
+      ...(Array.isArray(item.fields) && item.fields.length
+        ? { fields: item.fields }
+        : old.fields
+          ? { fields: old.fields }
+          : {}),
+      ...(Array.isArray(item.fieldTypes) && item.fieldTypes.length
+        ? { fieldTypes: mergeFieldTypes(old.fieldTypes, item.fieldTypes) }
+        : old.fieldTypes
+          ? { fieldTypes: old.fieldTypes }
+          : {}),
+      ...(old.geometryType && !item.geometryType ? { geometryType: old.geometryType } : {}),
+      ...(old.objectIdField && !item.objectIdField ? { objectIdField: old.objectIdField } : {}),
+      ...(Number(old.minScale) > 0 && !Number(item.minScale) ? { minScale: old.minScale } : {}),
+      ...(Number(old.maxScale) > 0 && !Number(item.maxScale) ? { maxScale: old.maxScale } : {}),
+    };
+  });
+}
+
 function normalizeLayer(spec = {}) {
   const url = String(spec.url || '').trim();
   if (!url) throw new Error('图层缺少 url');
   const initialExtent = normalizeExtentSpec(spec.initialExtent);
+  const fullExtent = normalizeExtentSpec(spec.fullExtent);
   return {
     id: String(spec.id || slugId('layer')),
     key: String(spec.key || spec.id || url.replace(/\/+$/, '')),
@@ -166,6 +217,31 @@ function normalizeLayer(spec = {}) {
     ...(Array.isArray(spec.fieldTypes) && spec.fieldTypes.length
       ? { fieldTypes: spec.fieldTypes.slice(0, 200) }
       : {}),
+    ...(spec.displayField ? { displayField: String(spec.displayField) } : {}),
+    ...(spec.rendererType ? { rendererType: String(spec.rendererType) } : {}),
+    ...(spec.defaultRenderer && typeof spec.defaultRenderer === 'object'
+      ? { defaultRenderer: spec.defaultRenderer }
+      : {}),
+    ...(typeof spec.hasLabels === 'boolean' ? { hasLabels: spec.hasLabels } : {}),
+    ...(spec.definitionExpression
+      ? { definitionExpression: String(spec.definitionExpression) }
+      : {}),
+    ...(spec.subtypeField ? { subtypeField: String(spec.subtypeField) } : {}),
+    ...(Array.isArray(spec.subtypes) && spec.subtypes.length
+      ? { subtypes: spec.subtypes.slice(0, 40) }
+      : {}),
+    ...(typeof spec.supportsAdvancedQueries === 'boolean'
+      ? { supportsAdvancedQueries: spec.supportsAdvancedQueries }
+      : {}),
+    ...(typeof spec.supportsStatistics === 'boolean'
+      ? { supportsStatistics: spec.supportsStatistics }
+      : {}),
+    ...(typeof spec.hasAttachments === 'boolean'
+      ? { hasAttachments: spec.hasAttachments }
+      : {}),
+    ...(typeof spec.canBeFeatureLayer === 'boolean'
+      ? { canBeFeatureLayer: spec.canBeFeatureLayer }
+      : {}),
     ...(Array.isArray(spec.sublayerFields) && spec.sublayerFields.length
       ? { sublayerFields: spec.sublayerFields.slice(0, 60) }
       : {}),
@@ -177,6 +253,7 @@ function normalizeLayer(spec = {}) {
     ...(Number(spec.minScale) > 0 ? { minScale: Number(spec.minScale) } : {}),
     ...(Number(spec.maxScale) > 0 ? { maxScale: Number(spec.maxScale) } : {}),
     ...(initialExtent ? { initialExtent } : {}),
+    ...(fullExtent ? { fullExtent } : {}),
     ...(spec.style && typeof spec.style === 'object' ? { style: spec.style } : {}),
     addedAt: spec.addedAt || nowIso(),
   };
@@ -527,13 +604,40 @@ export class ViewerWorkspace {
       layer.fields = meta.fields.map((name) => String(name));
     }
     if (Array.isArray(meta.fieldTypes) && meta.fieldTypes.length) {
-      layer.fieldTypes = meta.fieldTypes.slice(0, 200);
+      layer.fieldTypes = mergeFieldTypes(layer.fieldTypes, meta.fieldTypes);
     }
     if (Array.isArray(meta.sublayerFields) && meta.sublayerFields.length) {
-      layer.sublayerFields = meta.sublayerFields.slice(0, 60);
+      layer.sublayerFields = mergeSublayerFields(layer.sublayerFields, meta.sublayerFields);
     }
     if (meta.geometryType) layer.geometryType = String(meta.geometryType);
     if (meta.objectIdField) layer.objectIdField = String(meta.objectIdField);
+    if (meta.displayField) layer.displayField = String(meta.displayField);
+    if (meta.rendererType) layer.rendererType = String(meta.rendererType);
+    if (meta.defaultRenderer && typeof meta.defaultRenderer === 'object') {
+      layer.defaultRenderer = meta.defaultRenderer;
+    }
+    if (typeof meta.hasLabels === 'boolean') layer.hasLabels = meta.hasLabels;
+    if (meta.definitionExpression !== undefined) {
+      layer.definitionExpression = String(meta.definitionExpression || '');
+    }
+    if (meta.subtypeField) layer.subtypeField = String(meta.subtypeField);
+    if (Array.isArray(meta.subtypes) && meta.subtypes.length) {
+      layer.subtypes = meta.subtypes.slice(0, 40);
+    }
+    if (typeof meta.supportsAdvancedQueries === 'boolean') {
+      layer.supportsAdvancedQueries = meta.supportsAdvancedQueries;
+    }
+    if (typeof meta.supportsStatistics === 'boolean') {
+      layer.supportsStatistics = meta.supportsStatistics;
+    }
+    if (typeof meta.hasAttachments === 'boolean') {
+      layer.hasAttachments = meta.hasAttachments;
+    }
+    if (typeof meta.canBeFeatureLayer === 'boolean') {
+      layer.canBeFeatureLayer = meta.canBeFeatureLayer;
+    }
+    const fullExtent = normalizeExtentSpec(meta.fullExtent);
+    if (fullExtent) layer.fullExtent = fullExtent;
     if (Number.isFinite(Number(meta.spatialReference)) && Number(meta.spatialReference)) {
       layer.spatialReference = Number(meta.spatialReference);
     }
@@ -767,6 +871,27 @@ export class ViewerWorkspace {
       existing.visible = layer.visible;
       if (layer.fields?.length) existing.fields = layer.fields;
       if (layer.fieldTypes?.length) existing.fieldTypes = layer.fieldTypes;
+      if (layer.displayField) existing.displayField = layer.displayField;
+      if (layer.rendererType) existing.rendererType = layer.rendererType;
+      if (layer.defaultRenderer) existing.defaultRenderer = layer.defaultRenderer;
+      if (typeof layer.hasLabels === 'boolean') existing.hasLabels = layer.hasLabels;
+      if (layer.definitionExpression) {
+        existing.definitionExpression = layer.definitionExpression;
+      }
+      if (layer.subtypeField) existing.subtypeField = layer.subtypeField;
+      if (layer.subtypes?.length) existing.subtypes = layer.subtypes;
+      if (typeof layer.supportsAdvancedQueries === 'boolean') {
+        existing.supportsAdvancedQueries = layer.supportsAdvancedQueries;
+      }
+      if (typeof layer.supportsStatistics === 'boolean') {
+        existing.supportsStatistics = layer.supportsStatistics;
+      }
+      if (typeof layer.hasAttachments === 'boolean') {
+        existing.hasAttachments = layer.hasAttachments;
+      }
+      if (typeof layer.canBeFeatureLayer === 'boolean') {
+        existing.canBeFeatureLayer = layer.canBeFeatureLayer;
+      }
       if (layer.sublayerFields?.length) existing.sublayerFields = layer.sublayerFields;
       if (layer.geometryType) existing.geometryType = layer.geometryType;
       if (layer.objectIdField) existing.objectIdField = layer.objectIdField;
@@ -776,6 +901,7 @@ export class ViewerWorkspace {
       if (Number.isFinite(layer.minScale) && layer.minScale > 0) existing.minScale = layer.minScale;
       if (Number.isFinite(layer.maxScale) && layer.maxScale > 0) existing.maxScale = layer.maxScale;
       if (layer.initialExtent) existing.initialExtent = layer.initialExtent;
+      if (layer.fullExtent) existing.fullExtent = layer.fullExtent;
     } else {
       scene.layers.push(layer);
     }

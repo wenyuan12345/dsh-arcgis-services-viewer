@@ -388,6 +388,13 @@ test('host plugin: 注册工具并把图层写入工作空间', async () => {
     assert.equal(promptSections[0].name, 'dsh-arcgis-services-viewer:guide');
     assert.match(promptSections[0].text, /arcgis_find_class/);
     assert.match(promptSections[0].text, /ctx\.style/);
+    assert.match(promptSections[0].text, /ctx\.styleCategorical/);
+    assert.match(promptSections[0].text, /ctx\.styleChoropleth/);
+    assert.match(promptSections[0].text, /ctx\.labelBy/);
+    assert.match(promptSections[0].text, /默认只做地图图层本身的表达/);
+    assert.match(promptSections[0].text, /默认不输出标题卡/);
+    assert.doesNotMatch(promptSections[0].text, /ctx\.addTitleCard/);
+    assert.doesNotMatch(promptSections[0].text, /ctx\.addLegend/);
     assert.match(promptSections[0].text, /labelingInfo/);
     assert.match(promptSections[0].text, /不要.*shell/);
     assert.match(promptSections[0].text, /visualVariables/);
@@ -414,6 +421,7 @@ test('host plugin: 注册工具并把图层写入工作空间', async () => {
     assert.match(promptSections[0].text, /只能用 \\?`arcgis_write_paint\\?`/);
     const writePaintDef = tools.find((tool) => tool.name === 'arcgis_write_paint');
     assert.match(writePaintDef.description, /Write the complete design in a single call/);
+    assert.match(writePaintDef.description, /styleCategorical/);
     assert.doesNotMatch(writePaintDef.description, /Only change one aspect per call/);
     assert.match(writePaintDef.description, /never auto-style after a load-only request/);
     const addServiceDef = tools.find((tool) => tool.name === 'arcgis_add_service_to_map');
@@ -427,6 +435,8 @@ test('host plugin: 注册工具并把图层写入工作空间', async () => {
     assert.equal('portalItem' in earlyViewInfo, false);
     assert.equal('runtimeStatus' in earlyViewInfo, false);
     assert.equal('runtimeScene' in earlyViewInfo, false);
+    assert.equal('viewMeta' in earlyViewInfo, false);
+    assert.equal('scene' in earlyViewInfo, false);
     assert.equal(isLosslessJson(earlyViewInfo), true);
     const names = tools.map((tool) => tool.name);
     assert.ok(names.includes('arcgis_ping'));
@@ -518,6 +528,8 @@ test('host plugin: 注册工具并把图层写入工作空间', async () => {
     assert.match(viewInfo.message, /视图目录：/);
     assert.match(viewInfo.message, /字段：OBJECTID, NAME/);
     assert.match(viewInfo.message, /arcgis_query_layer/);
+    assert.equal('viewMeta' in viewInfo, false);
+    assert.equal('scene' in viewInfo, false);
     assert.equal(isLosslessJson(viewInfo), true);
 
     const queryLayerTool = tools.find((tool) => tool.name === 'arcgis_query_layer');
@@ -750,6 +762,8 @@ test('host plugin: 注册工具并把图层写入工作空间', async () => {
       const paintOk = await paintOkPromise;
       assert.equal(paintOk.runtimeApplied, true);
       assert.equal(paintOk.runtimeScene.layers[0].sublayers[0].rendererType, 'unique-value');
+      assert.equal('view' in paintOk, false);
+      assert.equal('scene' in paintOk.runtimeStatus, false);
       assert.match(paintOk.message, /当前场景快照/);
       assert.match(paintOk.message, /renderer=unique-value/);
       assert.match(paintOk.message, /1 组标注/);
@@ -757,6 +771,7 @@ test('host plugin: 注册工具并把图层写入工作空间', async () => {
       assert.match(paintOk.message, /超出可见比例尺：当前 1:5000000，需放大到 1:150000 以内/);
       const infoWithScene = await viewInfoTool.execute({}, execA);
       assert.equal(infoWithScene.runtimeScene.layers[0].sublayers[0].rendererType, 'unique-value');
+      assert.equal('scene' in infoWithScene.runtimeStatus, false);
       assert.match(infoWithScene.message, /当前场景快照（运行时实时状态）/);
       assert.match(infoWithScene.message, /renderer=unique-value/);
       assert.match(infoWithScene.message, /超出可见比例尺/);
@@ -1033,6 +1048,7 @@ test('api: health / state / 添加图层 / Vite 运行时模板', async () => {
 
     const templateIndex = fs.readFileSync(path.join(ROOT, 'runtime-template', 'index.html'), 'utf8');
     assert.match(templateIndex, /\/assets\/esri\/themes\/light\/main\.css/);
+    assert.match(templateIndex, /id="mapLoading"/);
     assert.doesNotMatch(templateIndex, /js\.arcgis\.com/);
     const templateCore = fs.readFileSync(
       path.join(ROOT, 'runtime-template', 'runtime', 'core.js'),
@@ -1240,7 +1256,7 @@ test('runtime-template: 使用完整 @arcgis/core 与 Vite HMR', () => {
   );
   assert.match(source, /import \* as userModule from '\.\.\/src\/paint\.js'/);
   assert.match(source, /import\.meta\.hot\.accept\('\.\.\/src\/paint\.js'/);
-  assert.match(source, /import\('@arcgis\/core\/views\/MapView\.js'\)/);
+  assert.match(source, /from '@arcgis\/core\/views\/MapView\.js'/);
   assert.match(source, /import\('@arcgis\/core\/layers\/FeatureLayer\.js'\)/);
   assert.match(source, /function syncViewCompat/);
   assert.match(source, /case 'getViewState'/);
@@ -1295,6 +1311,8 @@ test('runtime-template: 使用完整 @arcgis/core 与 Vite HMR', () => {
   assert.match(pluginSource, /if \(hmrApplied && !sceneChanged && !forceBasemap\)/);
   assert.match(source, /LAYER_SYNC_CONCURRENCY/);
   assert.match(source, /map\.reorder\(ordered\[index\], index\)/);
+  assert.match(source, /initialPreloadPromise/);
+  assert.match(source, /scheduleHideBootLoading/);
   const portalAuthSource = fs.readFileSync(
     path.join(ROOT, 'runtime-template', 'runtime', 'portal-auth.js'),
     'utf8'
@@ -1309,6 +1327,7 @@ test('runtime-template: 使用完整 @arcgis/core 与 Vite HMR', () => {
   );
   assert.match(viteRuntimeSource, /findNodeModulesDir/);
   assert.match(viteRuntimeSource, /COMMON_ARCGIS_ENTRIES/);
+  assert.match(viteRuntimeSource, /waitForOptimizeDeps/);
   assert.match(viteRuntimeSource, /@arcgis\/core\/renderers\/SimpleRenderer\.js/);
   assert.match(viteRuntimeSource, /@arcgis\/core\/symbols\/TextSymbol\.js/);
   assert.match(viteRuntimeSource, /'\*\*\/scene\.json'/);

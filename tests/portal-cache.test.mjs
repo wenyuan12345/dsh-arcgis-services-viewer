@@ -114,6 +114,33 @@ test('portal: 底图库并发去重、短时缓存与查询词转义', async () 
   }
 });
 
+test('portal: 可选底图查询支持短超时并缓存失败，避免重复阻塞', async () => {
+  let requests = 0;
+  const mock = await startServer((_req, res) => {
+    requests += 1;
+    const timer = setTimeout(() => {
+      if (res.destroyed || res.writableEnded) return;
+      res.setHeader('content-type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ defaultBasemap: null }));
+    }, 500);
+    timer.unref?.();
+  });
+  try {
+    const source = { url: `${mock.base}/portal`, token: 'token' };
+    const startedAt = Date.now();
+    await assert.rejects(() => portal.basemaps(source, { timeoutMs: 80 }), /超时/);
+    assert.ok(Date.now() - startedAt < 400, '首次查询应在短超时内返回');
+    const requestsAfterFirst = requests;
+    const cachedAt = Date.now();
+    await assert.rejects(() => portal.basemaps(source, { timeoutMs: 80 }), /超时/);
+    assert.ok(Date.now() - cachedAt < 60, '失败缓存的第二次调用应立即返回');
+    assert.equal(requests, requestsAfterFirst, '失败缓存期间不应重新请求 Portal');
+  } finally {
+    mock.server.closeAllConnections?.();
+    await closeServer(mock.server);
+  }
+});
+
 test('arcgis: 服务目录缓存有容量上限，过期来源不会无限增长', async () => {
   let requests = 0;
   const mock = await startServer((req, res) => {

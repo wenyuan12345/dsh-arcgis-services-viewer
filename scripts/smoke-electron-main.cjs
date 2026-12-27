@@ -17,6 +17,8 @@ const PAINT_V2 = [
   '  const scene = ctx.scene();',
   '  if (!scene || scene.mode !== "map" || !Array.isArray(scene.layers)) throw new Error("bad ctx.scene");',
   '  const renderer = new SimpleRenderer({ symbol: { type: "simple-marker", color: [0, 128, 255, 0.5] } });',
+  '  ctx.addTitleCard({ id: "smoke-title", eyebrow: "SMOKE", title: "Style Helper", subtitle: "overlay" });',
+  '  ctx.addLegend({ id: "smoke-legend", title: "Layers", items: [{ label: "A", color: "#355c7d" }, { label: "B", color: "#c06c84", shape: "dot" }] });',
   '  ctx.log("smoke paint log hmr");',
   '  window.__paintRuns = (window.__paintRuns || 0) + 1;',
   '  window.__paintSmoke = { rendererType: renderer.type, sceneMode: scene.mode, version: 2, runs: window.__paintRuns };',
@@ -86,6 +88,12 @@ async function runScenario(win) {
       ready: Boolean(view && view.ready),
       extent: view && view.extent ? view.extent.toJSON() : null,
       paintSmoke: window.__paintSmoke || null,
+      bootMarks: window.__bootMarks || {},
+      initialSeedLoaded: Boolean(
+        window.__scene?.map?.layers
+          ?.toArray?.()
+          .some((layer) => layer.title === 'Layer Seed' && layer.loaded)
+      ),
     };
   })()`);
 
@@ -103,11 +111,15 @@ async function runScenario(win) {
   );
   const hmr = await run(`(() => {
     const applied = [...window.__smokeEvents].reverse().find((e) => e && e.type === 'applied' && e.scene) || null;
+    const overlays = document.querySelector('.dsh-paint-overlays');
     return {
       version: (window.__paintSmoke && window.__paintSmoke.version) || 0,
       rendererType: (window.__paintSmoke && window.__paintSmoke.rendererType) || null,
       runs: (window.__paintSmoke && window.__paintSmoke.runs) || 0,
       appliedScene: applied ? applied.scene : null,
+      overlayRoots: document.querySelectorAll('.dsh-paint-overlays').length,
+      overlayCount: overlays ? overlays.children.length : 0,
+      overlayText: overlays ? overlays.textContent || '' : '',
     };
   })()`);
 
@@ -183,29 +195,47 @@ async function runScenario(win) {
       forceBasemap: false,
     })}, 60000)`
   );
-  await waitFor(
-    'first two layers A,B',
-    `(() => {
-      const list = window.__scene && window.__scene.map ? window.__scene.map.layers.toArray() : [];
-      return list.length === 2 && list[0].title === 'Layer A' && list[1].title === 'Layer B';
-    })()`,
-    15000
-  );
+  if (!firstReply?.ok) {
+    throw new Error(`首次 syncView 失败：${JSON.stringify(firstReply)}`);
+  }
+  try {
+    await waitFor(
+      'first two layers A,B',
+      `(() => {
+        const list = window.__scene && window.__scene.map ? window.__scene.map.layers.toArray() : [];
+        return list.length === 2 && list[0].title === 'Layer A' && list[1].title === 'Layer B';
+      })()`,
+      15000
+    );
+  } catch (err) {
+    const state = await run(`({
+      layers: window.__scene.map.layers.toArray().map((l) => ({ id: l.id, title: l.title, loaded: l.loaded })),
+    })`);
+    throw new Error(`${err.message}; state=${JSON.stringify(state)}; reply=${JSON.stringify(firstReply)}`);
+  }
   const syncReply = await run(
     `window.__smokeCall('syncView', ${JSON.stringify({
       view: { basemap: null, layers: layerSpecs },
       forceBasemap: false,
     })}, 60000)`
   );
+  if (!syncReply?.ok) {
+    throw new Error(`第二次 syncView 失败：${JSON.stringify(syncReply)}`);
+  }
 
-  await waitFor(
-    'layer order A,B,C',
-    `(() => {
-      const list = window.__scene && window.__scene.map ? window.__scene.map.layers.toArray() : [];
-      return list.length === 3 && list[0].title === 'Layer A' && list[1].title === 'Layer B' && list[2].title === 'Layer C';
-    })()`,
-    15000
-  );
+  try {
+    await waitFor(
+      'layer order A,B,C',
+      `(() => {
+        const list = window.__scene && window.__scene.map ? window.__scene.map.layers.toArray() : [];
+        return list.length === 3 && list[0].title === 'Layer A' && list[1].title === 'Layer B' && list[2].title === 'Layer C';
+      })()`,
+      15000
+    );
+  } catch (err) {
+    const state = await run(`(window.__scene.map.layers.toArray().map((l) => ({ id: l.id, title: l.title, loaded: l.loaded })))`);
+    throw new Error(`${err.message}; layers=${JSON.stringify(state)}; reply=${JSON.stringify(syncReply)}`);
+  }
   await waitFor(
     'zoom to last layer C',
     `(() => {
@@ -230,6 +260,10 @@ async function runScenario(win) {
       center: e ? { x: (e.xmin + e.xmax) / 2, y: (e.ymin + e.ymax) / 2 } : null,
     };
   })()`);
+  const sceneReply = await run(`window.__smokeCall('getScene', {}, 10000)`);
+  const sceneIds = Array.isArray(sceneReply.data?.layers)
+    ? sceneReply.data.layers.map((layer) => layer.id)
+    : [];
 
   // 4) Non-JS asset write through the Host API must trigger an immediate paint
   // reapply via the paint.js HMR boundary (reloadTargetForWrite).
@@ -259,6 +293,8 @@ async function runScenario(win) {
   const after = await run(`({
     runs: window.__paintRuns || 0,
     applied: window.__smokeEvents.filter((e) => e && e.type === 'applied').length,
+    overlayRoots: document.querySelectorAll('.dsh-paint-overlays').length,
+    overlayCount: document.querySelectorAll('.dsh-paint-overlays > *').length,
   })`);
   const assetRefresh = {
     ok: Boolean(putJson.ok),
@@ -267,12 +303,18 @@ async function runScenario(win) {
     runsAfter: after.runs,
     appliedBefore: before.applied,
     appliedAfter: after.applied,
+    overlayRootsAfter: after.overlayRoots,
+    overlayCountAfter: after.overlayCount,
   };
+  const loaderGone = await run(`document.getElementById('mapLoading') === null`);
 
   return {
     ready: initial.ready,
     extent: initial.extent,
     paintSmoke: initial.paintSmoke,
+    bootMarks: initial.bootMarks,
+    initialSeedLoaded: initial.initialSeedLoaded,
+    loaderGone,
     hmr,
     screenshot,
     layers: {
@@ -281,6 +323,7 @@ async function runScenario(win) {
       order: layersState.order,
       layers: layersState.layers,
       center: layersState.center,
+      sceneIds,
     },
     assetRefresh,
   };
