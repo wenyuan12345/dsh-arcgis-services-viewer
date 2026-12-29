@@ -44,6 +44,32 @@ test('command-gate: 嵌入模式只接受父窗口 + 指定 origin + 正确 toke
   );
 });
 
+test('command-gate: 允许 Electron 桌面端 dsh-app://app 父页面', () => {
+  const gate = createCommandGate({
+    embedded: true,
+    token: 'tok-desktop',
+    parentOrigin: 'dsh-app://app',
+    selfWindow,
+    parentWindow,
+  });
+  assert.equal(gate.parentOrigin, 'dsh-app://app');
+  assert.equal(gate.canPost(), true);
+  assert.equal(gate.targetOrigin(), 'dsh-app://app');
+  const msg = { source: 'dsh-arcgis-shell', type: 'cmd', token: 'tok-desktop' };
+  assert.equal(
+    gate.isAllowed({ source: parentWindow, origin: 'dsh-app://app' }, msg),
+    true
+  );
+  assert.equal(
+    gate.isAllowed({ source: parentWindow, origin: 'http://localhost:3000' }, msg),
+    false
+  );
+  assert.equal(
+    gate.isAllowed({ source: otherWindow, origin: 'dsh-app://app' }, msg),
+    false
+  );
+});
+
 test('command-gate: 非法/缺失 parentOrigin 或 token 时既不放行命令也不外发消息', () => {
   for (const parentOrigin of [
     '',
@@ -52,6 +78,10 @@ test('command-gate: 非法/缺失 parentOrigin 或 token 时既不放行命令�
     'http://localhost:3000/',
     'http://localhost:3000/path',
     'file:///C:/index.html',
+    'dsh-app://app/',
+    'dsh-app://app/path',
+    'dsh-app://other',
+    'dsh-app://app:444',
   ]) {
     const gate = createCommandGate({
       embedded: true,

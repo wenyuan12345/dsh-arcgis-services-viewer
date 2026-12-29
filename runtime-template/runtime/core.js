@@ -9,6 +9,7 @@ import Extent from '@arcgis/core/geometry/Extent.js';
 import * as userModule from '../src/paint.js';
 import { createPortalAuthManager } from './portal-auth.js';
 import { createCommandGate } from './command-gate.js';
+import { createArcgisProxyInterceptor } from './request-proxy.js';
 import { LAYER_KIND_CLASS_NAMES, LAYER_KINDS } from './layer-kinds.js';
 import {
   buildCategoricalPatch,
@@ -262,10 +263,33 @@ setBootLoadingText('正在初始化地图…');
 // token 注入到同源请求，避免在 iframe 里弹登录框，也让 3D 服务请求带认证。
 // 导出页面不携带任何凭据：私有图层由使用者在浏览器里自行登录或无法访问。
 const portalAuth = createPortalAuthManager({ esriConfig, IdentityManager });
+const arcgisProxyBasePath = String(VIEWER_CONFIG?.arcgisProxy?.basePath || '');
+const arcgisProxyInterceptor =
+  !globalThis.__GEOVIEW_EXPORT_BUILD__ && arcgisProxyBasePath
+    ? createArcgisProxyInterceptor({
+        runtimeOrigin: location.origin,
+        proxyBasePath: arcgisProxyBasePath,
+        getPortalAuth: () => portalAuth.state(),
+      })
+    : null;
+
+function keepArcgisProxyInterceptorFirst() {
+  if (!arcgisProxyInterceptor) return;
+  const interceptors = esriConfig.request?.interceptors;
+  if (!Array.isArray(interceptors)) return;
+  const currentIndex = interceptors.indexOf(arcgisProxyInterceptor);
+  if (currentIndex === 0) return;
+  if (currentIndex > 0) interceptors.splice(currentIndex, 1);
+  interceptors.unshift(arcgisProxyInterceptor);
+}
 
 function applyPortalAuth(auth) {
   if (globalThis.__GEOVIEW_EXPORT_BUILD__) return false;
-  return portalAuth.apply(auth);
+  const changed = portalAuth.apply(auth);
+  // The proxy interceptor also injects the active Portal token, so it must be
+  // the first (and therefore the only) matching interceptor.
+  keepArcgisProxyInterceptorFirst();
+  return changed;
 }
 
 async function refreshPortalAuth() {
@@ -410,6 +434,7 @@ if (!globalThis.__GEOVIEW_EXPORT_BUILD__) {
     esriConfig,
     IdentityManager,
     mode: MODE,
+    proxyBasePath: arcgisProxyBasePath,
   };
   window.__bootMarks = BOOT_MARKS;
 }

@@ -6,6 +6,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { createServer } from 'vite';
+import { ARCGIS_PROXY_PREFIX, createArcgisProxy } from './arcgis-proxy.js';
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -223,6 +224,7 @@ export class ViteRuntimeManager {
     this.warmedViews = new Set();
     this.prewarmPromises = new Map();
     this.apiHandler = null;
+    this.arcgisProxy = null;
   }
 
   ensureViewRuntime(viewDir) {
@@ -316,6 +318,14 @@ export class ViteRuntimeManager {
                 next();
                 return;
               }
+              if (pathname.startsWith(ARCGIS_PROXY_PREFIX)) {
+                if (manager.arcgisProxy && (await manager.arcgisProxy.handle(req, res))) {
+                  return;
+                }
+                res.statusCode = 403;
+                res.end('Forbidden');
+                return;
+              }
               if (
                 /(?:^|\/)(?:config\.json(?:\.bak)?|state\.json(?:\.bak)?|runtime-status\.json)(?:$|\/)/i.test(
                   pathname
@@ -362,7 +372,14 @@ export class ViteRuntimeManager {
                   'content-type': 'application/json; charset=utf-8',
                   'cache-control': 'no-store',
                 });
-                res.end(JSON.stringify(cfg || {}));
+                res.end(
+                  JSON.stringify({
+                    ...(cfg || {}),
+                    ...(manager.arcgisProxy
+                      ? { arcgisProxy: { basePath: manager.arcgisProxy.basePath } }
+                      : {}),
+                  })
+                );
                 return;
               }
               if (pathname.startsWith('/assets/')) {
@@ -387,7 +404,14 @@ export class ViteRuntimeManager {
         },
       ],
     });
-    await server.listen();
+    const proxy = createArcgisProxy();
+    try {
+      await server.listen();
+    } catch (err) {
+      proxy.close();
+      throw err;
+    }
+    this.arcgisProxy = proxy;
     const url =
       server.resolvedUrls?.local?.[0] || `http://127.0.0.1:${server.config.server.port}/`;
     this.server = server;
@@ -535,11 +559,14 @@ export class ViteRuntimeManager {
 
   async stop() {
     const server = this.server;
+    const proxy = this.arcgisProxy;
     this.server = null;
+    this.arcgisProxy = null;
     this.baseUrl = '';
     this.startPromise = null;
     this.warmedViews.clear();
     this.prewarmPromises.clear();
+    proxy?.close();
     if (!server) return;
     try {
       await server.close();

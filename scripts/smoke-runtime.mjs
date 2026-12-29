@@ -3,6 +3,7 @@
 // or the sibling geoview checkout (or DSH_ELECTRON_PATH).
 import fs from 'node:fs';
 import http from 'node:http';
+import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -49,7 +50,14 @@ function listen(server) {
 }
 
 function startMockArcGisService() {
-  const stats = { activeMetadata: 0, maxMetadata: 0, requestsByLayer: [0, 0, 0] };
+  const stats = {
+    activeMetadata: 0,
+    maxMetadata: 0,
+    requestsByLayer: [0, 0, 0],
+    proxiedRequests: 0,
+    secureRequests: 0,
+    secureMapExports: 0,
+  };
   const fields = [
     { name: 'OBJECTID', type: 'esriFieldTypeOID', alias: 'OBJECTID', nullable: false, editable: false },
     { name: 'NAME', type: 'esriFieldTypeString', alias: 'NAME', length: 64, nullable: true, editable: true },
@@ -133,6 +141,7 @@ function startMockArcGisService() {
   };
   const server = http.createServer((req, res) => {
     const url = new URL(req.url || '/', 'http://localhost');
+    if (req.headers['x-dsh-arcgis-proxy']) stats.proxiedRequests += 1;
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
@@ -146,11 +155,75 @@ function startMockArcGisService() {
       res.setHeader('content-type', 'application/json; charset=utf-8');
       res.end(JSON.stringify(payload));
     };
+    if (url.pathname === '/__stats') {
+      sendJson(stats);
+      return;
+    }
+    if (/\/SecureMap\/MapServer\/export$/i.test(url.pathname)) {
+      stats.secureMapExports += 1;
+      res.statusCode = 200;
+      res.setHeader('content-type', 'image/png');
+      res.end(
+        Buffer.from(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+          'base64'
+        )
+      );
+      return;
+    }
+    if (/\/SecureMap\/MapServer\/0$/i.test(url.pathname)) {
+      sendJson(layerMeta(0));
+      return;
+    }
+    if (/\/SecureMap\/MapServer\/?$/i.test(url.pathname)) {
+      sendJson({
+        currentVersion: 11.2,
+        serviceDescription: 'secure map service',
+        mapName: 'SecureMap',
+        spatialReference: { wkid: 3857, latestWkid: 3857 },
+        singleFusedMapCache: false,
+        units: 'esriMeters',
+        supportedImageFormatTypes: 'PNG32,PNG,JPG',
+        capabilities: 'Map,Query',
+        supportsDynamicLayers: true,
+        layers: [
+          {
+            id: 0,
+            name: 'Secure Layer',
+            parentLayerId: -1,
+            defaultVisibility: true,
+            subLayerIds: null,
+            minScale: 0,
+            maxScale: 0,
+          },
+        ],
+        fullExtent: {
+          xmin: 1000000,
+          ymin: 1000000,
+          xmax: 1300000,
+          ymax: 1100000,
+          spatialReference: { wkid: 3857, latestWkid: 3857 },
+        },
+        initialExtent: {
+          xmin: 1000000,
+          ymin: 1000000,
+          xmax: 1300000,
+          ymax: 1100000,
+          spatialReference: { wkid: 3857, latestWkid: 3857 },
+        },
+      });
+      return;
+    }
     const layerMatch = url.pathname.match(/\/FeatureServer\/(\d+)$/i);
     if (layerMatch) {
       const id = Number(layerMatch[1]);
       if (id < 0 || id > 2) {
         sendJson({ error: { code: 404, message: 'layer not found' } }, 404);
+        return;
+      }
+      if (/\/Secure\/FeatureServer\//i.test(url.pathname)) {
+        stats.secureRequests += 1;
+        setTimeout(() => sendJson(layerMeta(id)), 20);
         return;
       }
       stats.activeMetadata += 1;
@@ -178,7 +251,7 @@ function startMockArcGisService() {
     }
     sendJson({ error: { code: 404, message: 'not found' } }, 404);
   });
-  return { server, stats };
+  return { server, handler: server.listeners('request')[0], stats };
 }
 
 const electronPath = resolveElectron();
@@ -219,6 +292,18 @@ workspace.setViewState(viewId, {
 const mock = startMockArcGisService();
 await listen(mock.server);
 const mockBase = `http://127.0.0.1:${mock.server.address().port}`;
+const secureMock = https.createServer(
+  {
+    key: Buffer.from(
+      fs.readFileSync(path.join(root, 'tests', 'fixtures', 'self-signed-key.b64'), 'utf8'),
+      'base64'
+    ),
+    cert: fs.readFileSync(path.join(root, 'tests', 'fixtures', 'self-signed-cert.pem')),
+  },
+  mock.handler
+);
+await listen(secureMock);
+const secureMockBase = `https://127.0.0.1:${secureMock.address().port}`;
 
 const viteRuntime = new ViteRuntimeManager({
   baseDir: path.join(workspaceDir, '.dsh-arcgis-services-viewer'),
@@ -258,6 +343,7 @@ try {
         SMOKE_VIEW_ID: viewId,
         SMOKE_API: apiBase,
         SMOKE_MOCK: mockBase,
+        SMOKE_HTTPS_MOCK: secureMockBase,
       },
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
@@ -312,6 +398,15 @@ try {
   if (!result.loaderGone) {
     throw new Error('地图首屏加载层在画布就绪后未隐藏/移除');
   }
+  if (
+    result.embeddedDesktop?.origin !== 'dsh-app://app' ||
+    !result.embeddedDesktop?.ready ||
+    !result.embeddedDesktop?.reply?.ok ||
+    !result.embeddedDesktop?.syncReply?.ok ||
+    (result.embeddedDesktop?.syncReply?.data?.layerCount || 0) < 2
+  ) {
+    throw new Error(`桌面端 dsh-app iframe 消息通道失败：${JSON.stringify(result.embeddedDesktop)}`);
+  }
   if (!result.hmr.appliedScene || !Array.isArray(result.hmr.appliedScene.layers)) {
     throw new Error(`运行时 applied 事件未携带场景快照：${JSON.stringify(result.hmr)}`);
   }
@@ -363,6 +458,15 @@ try {
     throw new Error(`未缩放到最后一个可缩放图层：${JSON.stringify(result.layers.center)}`);
   }
   if (
+    !mock.stats.proxiedRequests ||
+    !mock.stats.secureRequests ||
+    !mock.stats.secureMapExports
+  ) {
+    throw new Error(
+      `图层请求未经过本机代理：proxied=${mock.stats.proxiedRequests}, secure=${mock.stats.secureRequests}, exports=${mock.stats.secureMapExports}, debug=${JSON.stringify(result.proxyDebug)}`
+    );
+  }
+  if (
     !result.assetRefresh?.ok ||
     !(result.assetRefresh.runsAfter > result.assetRefresh.runsBefore) ||
     !(result.assetRefresh.appliedAfter > result.assetRefresh.appliedBefore)
@@ -382,5 +486,6 @@ try {
   await viteRuntime.stop().catch(() => {});
   await new Promise((resolve) => server.close(resolve));
   await new Promise((resolve) => mock.server.close(resolve));
+  await new Promise((resolve) => secureMock.close(resolve));
   fs.rmSync(tempDir, { recursive: true, force: true });
 }

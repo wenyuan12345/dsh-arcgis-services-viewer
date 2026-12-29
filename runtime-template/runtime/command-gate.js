@@ -1,13 +1,32 @@
 // Authorization for the shell <-> runtime postMessage command channel.
 // Pure logic so it can be unit-tested without a browser.
 
+const DESKTOP_APP_ORIGIN = 'dsh-app://app';
+
 function normalizeParentOrigin(value) {
   const raw = String(value || '').trim();
   if (!raw) return '';
   try {
     const parsed = new URL(raw);
-    if (!/^https?:$/i.test(parsed.protocol)) return '';
-    return raw === parsed.origin ? parsed.origin : '';
+    if (/^https?:$/i.test(parsed.protocol)) {
+      return raw === parsed.origin ? parsed.origin : '';
+    }
+    // Electron 桌面端使用注册为 standard scheme 的 dsh-app://app 页面，
+    // Node 的 URL.origin 对非特殊 scheme 返回 "null"，这里显式校验并规范化。
+    if (
+      parsed.protocol.toLowerCase() === 'dsh-app:' &&
+      parsed.hostname.toLowerCase() === 'app' &&
+      !parsed.port &&
+      !parsed.username &&
+      !parsed.password &&
+      (parsed.pathname === '' || parsed.pathname === '/') &&
+      !parsed.search &&
+      !parsed.hash &&
+      raw.toLowerCase() === DESKTOP_APP_ORIGIN
+    ) {
+      return DESKTOP_APP_ORIGIN;
+    }
+    return '';
   } catch {
     return '';
   }

@@ -2,6 +2,13 @@
 
 All notable changes to `dsh-arcgis-services-viewer` are documented in this file.
 
+## 0.20.5
+
+- Allow the Electron desktop shell origin `dsh-app://app` through the runtime command gate (with strict exact-origin validation); desktop iframes now post `ready` and accept `syncView` / command messages instead of leaving views stuck in `pending`.
+- Route browser-side ArcGIS service requests through a per-server authenticated same-origin host proxy: supports both `http://` and `https://` services, forwards self-signed HTTPS despite Chromium certificate rejection, preserves active Portal tokens, and keeps redirects inside the proxy.
+- Add an embedded Electron smoke scenario that loads the runtime inside a `dsh-app://app` parent page and verifies both `ready` and `cmd-reply` across the iframe message channel.
+- Extend proxy/Electron smoke coverage for HTTP services, self-signed HTTPS services, and MapImageLayer export rendering.
+
 ## 0.20.4
 
 - Bound runtime Portal authentication to 1.5 s (`portalAuthForRuntime`) when the active Portal cannot be reached, returning an unavailable auth state instead of blocking map startup for 30 s; regular Portal operations keep the 30 s default timeout.

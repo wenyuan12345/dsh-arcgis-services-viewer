@@ -1,7 +1,7 @@
 // Electron main process for the runtime E2E smoke test. Driven by
 // scripts/smoke-runtime.mjs through SMOKE_* environment variables.
 const fs = require('node:fs');
-const { app, BrowserWindow, nativeImage } = require('electron');
+const { app, BrowserWindow, nativeImage, protocol } = require('electron');
 
 const url = process.env.SMOKE_URL;
 const origin = process.env.SMOKE_ORIGIN;
@@ -9,7 +9,15 @@ const paintPath = process.env.SMOKE_PAINT;
 const viewId = process.env.SMOKE_VIEW_ID;
 const apiBase = process.env.SMOKE_API;
 const mockBase = process.env.SMOKE_MOCK;
+const httpsMockBase = process.env.SMOKE_HTTPS_MOCK || '';
 const apiPrefix = '/api/dsh-arcgis-services-viewer';
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'dsh-app',
+    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true },
+  },
+]);
 
 const PAINT_V2 = [
   "import SimpleRenderer from '@arcgis/core/renderers/SimpleRenderer.js';",
@@ -27,6 +35,199 @@ const PAINT_V2 = [
 ].join('\n');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function runEmbeddedDesktopOriginScenario() {
+  const token = 'smoke-desktop-origin-token';
+  const parentHtml = `<!doctype html>
+<html><body style="margin:0">
+<script>
+const runtimeUrl = ${JSON.stringify(url)};
+const httpsMockBase = ${JSON.stringify(httpsMockBase)};
+const cmdToken = ${JSON.stringify(token)};
+const runtimeOrigin = new URL(runtimeUrl).origin;
+window.__desktopOrigin = window.location.origin;
+window.__embeddedReady = null;
+window.__embeddedReply = null;
+window.__embeddedSyncReply = null;
+window.__allMessages = [];
+window.__frameLoaded = false;
+const frame = document.createElement('iframe');
+frame.style.width = '100%';
+frame.style.height = '100vh';
+frame.addEventListener('load', () => {
+  window.__frameLoaded = true;
+});
+window.addEventListener('message', (event) => {
+  window.__allMessages.push({ origin: event.origin, type: event.data && event.data.type });
+  if (event.source !== frame.contentWindow) return;
+  if (event.origin !== runtimeOrigin) return;
+  const msg = event.data || {};
+  if (msg.type === 'ready') {
+    window.__embeddedReady = { type: msg.type };
+    frame.contentWindow.postMessage(
+      {
+        source: 'dsh-arcgis-shell',
+        type: 'cmd',
+        id: 'embedded-check',
+        cmd: 'getState',
+        args: {},
+        token: cmdToken,
+      },
+      runtimeOrigin
+    );
+  }
+  if (msg.type === 'cmd-reply' && msg.id === 'embedded-check') {
+    window.__embeddedReply = msg;
+    if (msg.ok && httpsMockBase) {
+      frame.contentWindow.postMessage(
+        {
+          source: 'dsh-arcgis-shell',
+          type: 'cmd',
+          id: 'embedded-sync',
+          cmd: 'syncView',
+          args: {
+            view: {
+              basemap: null,
+              layers: [
+                {
+                  key: 'secure-layer',
+                  id: 'secure-layer',
+                  title: 'Secure Layer',
+                  url: httpsMockBase + '/arcgis/rest/services/Secure/FeatureServer/0',
+                  kind: 'feature',
+                  visible: true,
+                  zoom: false,
+                },
+                {
+                  key: 'secure-map',
+                  id: 'secure-map',
+                  title: 'Secure Map',
+                  url: httpsMockBase + '/arcgis/rest/services/SecureMap/MapServer',
+                  kind: 'dynamic',
+                  visible: true,
+                  zoom: false,
+                },
+              ],
+            },
+            forceBasemap: false,
+          },
+          token: cmdToken,
+        },
+        runtimeOrigin
+      );
+    }
+  }
+  if (msg.type === 'cmd-reply' && msg.id === 'embedded-sync') {
+    window.__embeddedSyncReply = msg;
+  }
+});
+frame.src =
+  runtimeUrl +
+  '&parentOrigin=' +
+  encodeURIComponent(window.location.origin) +
+  '&cmdToken=' +
+  encodeURIComponent(cmdToken);
+document.body.appendChild(frame);
+</script>
+</body></html>`;
+
+  const embeddedWin = new BrowserWindow({
+    show: false,
+    width: 900,
+    height: 700,
+    webPreferences: { backgroundThrottling: false },
+  });
+  const diagnostics = [];
+  embeddedWin.webContents.on('console-message', (event, level, message) => {
+    const text = typeof event?.message === 'string' ? event.message : message;
+    diagnostics.push(String(text || ''));
+  });
+  embeddedWin.webContents.on('did-fail-load', (_event, code, description, failedUrl) => {
+    diagnostics.push(`did-fail-load ${code} ${description} ${failedUrl}`);
+  });
+  try {
+    await protocol.handle('dsh-app', (request) => {
+      const pathname = new URL(request.url).pathname;
+      if (pathname !== '/parent.html') {
+        return new Response('Not found', { status: 404 });
+      }
+      return new Response(parentHtml, {
+        status: 200,
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+      });
+    });
+    await embeddedWin.loadURL('dsh-app://app/parent.html');
+    const deadline = Date.now() + 12000;
+    for (;;) {
+      const state = await embeddedWin.webContents.executeJavaScript(`({
+        origin: window.__desktopOrigin || '',
+        ready: window.__embeddedReady || null,
+        reply: window.__embeddedReply || null,
+        syncReply: window.__embeddedSyncReply || null,
+        frameLoaded: Boolean(window.__frameLoaded),
+        allMessages: window.__allMessages || [],
+      })`);
+      if (state.ready && state.reply && state.syncReply) {
+        const exportDeadline = Date.now() + 8000;
+        while (Date.now() < exportDeadline) {
+          const stats = await fetch(`${mockBase}/__stats`)
+            .then((res) => (res.ok ? res.json() : null))
+            .catch(() => null);
+          if (stats?.secureMapExports > 0) return state;
+          await sleep(150);
+        }
+        return state;
+      }
+      if (Date.now() > deadline) {
+        const frames = embeddedWin.webContents.mainFrame.framesInSubtree || [];
+        const frameStates = [];
+        for (const frame of frames) {
+          if (frame === embeddedWin.webContents.mainFrame) continue;
+          try {
+            frameStates.push(
+              await frame.executeJavaScript(`({
+                href: location.href,
+                origin: location.origin,
+                readyState: document.readyState,
+                loadingText: document.getElementById('mapLoadingText')?.textContent || '',
+                bootMarks: window.__bootMarks || null,
+                hasScene: Boolean(window.__scene),
+                postToDshApp: (() => {
+                  try {
+                    window.parent.postMessage({ type: 'diag-dsh-app' }, 'dsh-app://app');
+                    return 'sent';
+                  } catch (err) {
+                    return err.name + ': ' + err.message;
+                  }
+                })(),
+                postToWildcard: (() => {
+                  try {
+                    window.parent.postMessage({ type: 'diag-wildcard' }, '*');
+                    return 'sent';
+                  } catch (err) {
+                    return err.name + ': ' + err.message;
+                  }
+                })(),
+              })`)
+            );
+          } catch (err) {
+            frameStates.push({ error: String(err?.message || err) });
+          }
+        }
+        await sleep(500);
+        state.allMessages = await embeddedWin.webContents.executeJavaScript(
+          'window.__allMessages || []'
+        );
+        state.frameStates = frameStates;
+        state.diagnostics = diagnostics;
+        return state;
+      }
+      await sleep(150);
+    }
+  } finally {
+    if (!embeddedWin.isDestroyed()) embeddedWin.destroy();
+  }
+}
 
 async function runScenario(win) {
   const run = (code) => win.webContents.executeJavaScript(code, true);
@@ -89,6 +290,13 @@ async function runScenario(win) {
       extent: view && view.extent ? view.extent.toJSON() : null,
       paintSmoke: window.__paintSmoke || null,
       bootMarks: window.__bootMarks || {},
+      proxyDebug: {
+        basePath: window.__scene?.proxyBasePath || '',
+        interceptors: (window.__scene?.esriConfig?.request?.interceptors || []).map((item) => ({
+          urls: String(item.urls || ''),
+          hasBefore: typeof item.before === 'function',
+        })),
+      },
     };
   })()`);
 
@@ -302,13 +510,16 @@ async function runScenario(win) {
     overlayCountAfter: after.overlayCount,
   };
   const loaderGone = await run(`document.getElementById('mapLoading') === null`);
+  const embeddedDesktop = await runEmbeddedDesktopOriginScenario();
 
   return {
     ready: initial.ready,
     extent: initial.extent,
     paintSmoke: initial.paintSmoke,
     bootMarks: initial.bootMarks,
+    proxyDebug: initial.proxyDebug,
     loaderGone,
+    embeddedDesktop,
     hmr,
     screenshot,
     layers: {
