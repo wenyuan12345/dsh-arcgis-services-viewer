@@ -270,11 +270,11 @@ export async function portalItemData(config, itemId) {
   }
 }
 
-export async function portalAuthForRuntime(config) {
+export async function portalAuthForRuntime(config, { timeoutMs = 1500 } = {}) {
   const profile = activePortalProfile(config);
   if (!profile) return null;
   try {
-    const token = await portal.ensureToken(sourceOf(profile));
+    const token = await portal.ensureToken(sourceOf(profile), { timeoutMs });
     if (!token) return null;
     return { url: profile.url, token };
   } catch {

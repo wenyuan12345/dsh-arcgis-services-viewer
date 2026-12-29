@@ -2,6 +2,12 @@
 
 All notable changes to `dsh-arcgis-services-viewer` are documented in this file.
 
+## 0.20.4
+
+- Bound runtime Portal authentication to 1.5 s (`portalAuthForRuntime`) when the active Portal cannot be reached, returning an unavailable auth state instead of blocking map startup for 30 s; regular Portal operations keep the 30 s default timeout.
+- Stop waiting for initial scene layer preloading inside `view.when()` before reporting `ready`, so slow or unreachable Portal/layer requests cannot hold the loading overlay indefinitely; layer syncing continues through the shell `syncView` flow, and a timer fallback ensures the loader is removed even when `requestAnimationFrame` is suspended in hidden windows.
+- Add a regression test for an unresponsive Portal during runtime auth and update runtime smoke coverage for the shell-driven layer sync path.
+
 ## 0.20.3
 
 - Add optional runtime style helpers (`ctx.styleCategorical`, `ctx.styleChoropleth`, `ctx.labelBy`, `ctx.addTitleCard`, `ctx.addLegend`, `ctx.addOverlay`) with automatic cleanup of their overlays; helpers are explicitly optional and do not replace hand-written renderer JSON, `@arcgis/core` imports or custom code.

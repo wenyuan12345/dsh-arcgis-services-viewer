@@ -89,11 +89,6 @@ async function runScenario(win) {
       extent: view && view.extent ? view.extent.toJSON() : null,
       paintSmoke: window.__paintSmoke || null,
       bootMarks: window.__bootMarks || {},
-      initialSeedLoaded: Boolean(
-        window.__scene?.map?.layers
-          ?.toArray?.()
-          .some((layer) => layer.title === 'Layer Seed' && layer.loaded)
-      ),
     };
   })()`);
 
@@ -313,7 +308,6 @@ async function runScenario(win) {
     extent: initial.extent,
     paintSmoke: initial.paintSmoke,
     bootMarks: initial.bootMarks,
-    initialSeedLoaded: initial.initialSeedLoaded,
     loaderGone,
     hmr,
     screenshot,

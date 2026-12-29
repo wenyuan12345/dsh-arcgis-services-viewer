@@ -46,9 +46,19 @@ function scheduleHideBootLoading() {
     .then(() => whenNotUpdating(500))
     .catch(() => {})
     .then(() => {
-      const finish = () => requestAnimationFrame(() => requestAnimationFrame(hideBootLoading));
-      if (typeof requestAnimationFrame === 'function') finish();
-      else setTimeout(hideBootLoading, 80);
+      let hidden = false;
+      const finish = () => {
+        if (hidden) return;
+        hidden = true;
+        hideBootLoading();
+      };
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => requestAnimationFrame(finish));
+        // 后台窗口/隐藏 Electron 窗口可能暂停 rAF，兜底保证加载层仍会移除。
+        setTimeout(finish, 400);
+      } else {
+        setTimeout(finish, 80);
+      }
     });
 }
 
@@ -405,27 +415,6 @@ if (!globalThis.__GEOVIEW_EXPORT_BUILD__) {
 }
 markBoot('viewCreated');
 setBootLoadingText('正在准备地图视图…');
-
-let initialPreloadPromise = null;
-let initialPreloadFailed = false;
-if (
-  !globalThis.__GEOVIEW_EXPORT_BUILD__ &&
-  !READONLY_PORTAL_ITEM &&
-  Array.isArray(INITIAL_SCENE?.layers) &&
-  INITIAL_SCENE.layers.length
-) {
-  setBootLoadingText('正在加载地图图层…');
-  initialPreloadPromise = syncLayers({
-    layers: INITIAL_SCENE.layers,
-    apply: false,
-    zoom: false,
-  }).catch((err) => {
-    initialPreloadFailed = true;
-    markBoot('initialPreloadError');
-    BOOT_MARKS.initialPreloadError = String(err?.message || err);
-    return null;
-  });
-}
 
 // ---------- 底图 ----------
 // 天地图经纬度切片（TILEMATRIXSET=c，4490）与视图的空间参考一致：
@@ -2655,19 +2644,7 @@ view
   .when(async () => {
     booted = true;
     markBoot('viewReady');
-    setBootLoadingText(
-      initialPreloadPromise ? '正在完成地图图层…' : '正在绘制地图…'
-    );
-    let preloadFailed = initialPreloadFailed;
-    if (initialPreloadPromise) {
-      await initialPreloadPromise;
-      preloadFailed = initialPreloadFailed;
-      if (preloadFailed) {
-        markBoot('initialPreloadFailed');
-      } else {
-        markBoot('initialPreloadDone');
-      }
-    }
+    setBootLoadingText('正在绘制地图…');
     // 默认无底图，外壳随后按用户上次的选择覆盖（换底图不改 view.extent）。
     // 导出页面没有外壳，保留 scene.json 里已经挂上的底图。
     if (!globalThis.__GEOVIEW_EXPORT_BUILD__ && !basemapChosen) setBasemap('none').catch(() => {});
@@ -2685,7 +2662,7 @@ view
     await applyNow(activeModule);
     markBoot('readyPaintApplied');
     if (globalThis.__GEOVIEW_EXPORT_BUILD__) await bootStandalone();
-    else if (!preloadFailed) scheduleHideBootLoading();
+    else scheduleHideBootLoading();
   })
   .catch((err) => {
     setBootLoadingText(`地图加载失败：${err?.message || err}`);

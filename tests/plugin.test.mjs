@@ -1311,7 +1311,6 @@ test('runtime-template: 使用完整 @arcgis/core 与 Vite HMR', () => {
   assert.match(pluginSource, /if \(hmrApplied && !sceneChanged && !forceBasemap\)/);
   assert.match(source, /LAYER_SYNC_CONCURRENCY/);
   assert.match(source, /map\.reorder\(ordered\[index\], index\)/);
-  assert.match(source, /initialPreloadPromise/);
   assert.match(source, /scheduleHideBootLoading/);
   const portalAuthSource = fs.readFileSync(
     path.join(ROOT, 'runtime-template', 'runtime', 'portal-auth.js'),

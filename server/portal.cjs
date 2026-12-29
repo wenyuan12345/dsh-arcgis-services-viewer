@@ -41,7 +41,7 @@ function clearToken(source) {
   if (portal) tokenCache.delete(tokenKey(portal, username));
 }
 
-async function generateToken(portal, username, password) {
+async function generateToken(portal, username, password, { timeoutMs = 30_000 } = {}) {
   const base = normalizePortalUrl(portal);
   if (!base) throw new Error('Portal 地址不能为空');
   if (!username || !password) throw new Error('Portal 需要用户名和密码');
@@ -58,7 +58,7 @@ async function generateToken(portal, username, password) {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body,
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(Math.max(500, Number(timeoutMs) || 30_000)),
     });
   } catch (err) {
     throw new Error(`无法连接 Portal（${base}）：${describeFetchError(err)}`);
@@ -82,7 +82,7 @@ async function generateToken(portal, username, password) {
   return entry;
 }
 
-async function ensureToken(source, { force = false } = {}) {
+async function ensureToken(source, { force = false, timeoutMs = 30_000 } = {}) {
   const portal = normalizePortalUrl(source?.url);
   const username = String(source?.username || '').trim();
   const password = String(source?.password || '');
@@ -95,7 +95,7 @@ async function ensureToken(source, { force = false } = {}) {
     if (source?.token) return String(source.token);
     throw new Error('Portal 连接缺少用户名/密码或 Token');
   }
-  const entry = await generateToken(portal, username, password);
+  const entry = await generateToken(portal, username, password, { timeoutMs });
   return entry.token;
 }
 

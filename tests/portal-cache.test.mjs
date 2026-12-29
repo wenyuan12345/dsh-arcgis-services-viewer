@@ -7,7 +7,7 @@ import path from 'node:path';
 import portal from '../server/portal.cjs';
 import arcgis from '../server/arcgis.cjs';
 import { PluginConfig } from '../server/config.js';
-import { searchPortal } from '../server/portal-service.js';
+import { portalAuthForRuntime, searchPortal } from '../server/portal-service.js';
 
 async function startServer(handler) {
   const server = http.createServer(handler);
@@ -138,6 +138,40 @@ test('portal: 可选底图查询支持短超时并缓存失败，避免重复阻
   } finally {
     mock.server.closeAllConnections?.();
     await closeServer(mock.server);
+  }
+});
+
+test('portal: 运行时认证在 Portal 无响应时快速返回不可用', async () => {
+  let connections = 0;
+  const mock = await startServer((_req, res) => {
+    connections += 1;
+    const timer = setTimeout(() => {
+      if (res.destroyed || res.writableEnded) return;
+      res.setHeader('content-type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ token: 'late-token' }));
+    }, 3000);
+    timer.unref?.();
+  });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-portal-auth-'));
+  try {
+    const config = new PluginConfig({ rootDir: dir });
+    const profile = config.upsertPortal({
+      url: `${mock.base}/portal`,
+      username: 'tester',
+      password: 'secret',
+    });
+    config.updatePortal(profile.id, { signedIn: true });
+    const startedAt = Date.now();
+    const auth = await portalAuthForRuntime(config, { timeoutMs: 500 });
+    assert.equal(auth.url, `${mock.base}/portal`);
+    assert.equal(auth.token, '');
+    assert.equal(auth.unavailable, true);
+    assert.ok(Date.now() - startedAt < 1800, '运行时认证不应等待 Portal 30 秒超时');
+    assert.ok(connections >= 1);
+  } finally {
+    mock.server.closeAllConnections?.();
+    await closeServer(mock.server);
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 

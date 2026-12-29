@@ -146,14 +146,6 @@ function startMockArcGisService() {
       res.setHeader('content-type', 'application/json; charset=utf-8');
       res.end(JSON.stringify(payload));
     };
-    if (url.pathname === '/Seed/FeatureServer/0') {
-      sendJson({ ...layerMeta(0), id: 0, name: 'Layer Seed' });
-      return;
-    }
-    if (url.pathname === '/Seed/FeatureServer') {
-      sendJson({ ...serviceRoot, mapName: 'Seed', layers: [serviceRoot.layers[0]] });
-      return;
-    }
     const layerMatch = url.pathname.match(/\/FeatureServer\/(\d+)$/i);
     if (layerMatch) {
       const id = Number(layerMatch[1]);
@@ -227,19 +219,6 @@ workspace.setViewState(viewId, {
 const mock = startMockArcGisService();
 await listen(mock.server);
 const mockBase = `http://127.0.0.1:${mock.server.address().port}`;
-
-// Seed one layer into scene.json before the runtime boots, exercising the
-// initial-scene preload path used when a service already exists on first open.
-workspace.addLayer(viewId, {
-  id: 'seed-layer',
-  key: 'seed-layer',
-  title: 'Layer Seed',
-  url: `${mockBase}/Seed/FeatureServer/0`,
-  kind: 'feature',
-  fields: ['OBJECTID', 'NAME'],
-  visible: true,
-  zoom: false,
-});
 
 const viteRuntime = new ViteRuntimeManager({
   baseDir: path.join(workspaceDir, '.dsh-arcgis-services-viewer'),
@@ -329,11 +308,6 @@ try {
   }
   if (!result.hmr || result.hmr.version !== 2 || !(result.hmr.runs >= 2)) {
     throw new Error(`paint.js HMR 未生效：${JSON.stringify(result.hmr)}`);
-  }
-  if (!result.initialSeedLoaded || !result.bootMarks?.initialPreloadDone) {
-    throw new Error(
-      `首屏图层预加载未完成：seed=${result.initialSeedLoaded} boot=${JSON.stringify(result.bootMarks)}`
-    );
   }
   if (!result.loaderGone) {
     throw new Error('地图首屏加载层在画布就绪后未隐藏/移除');
